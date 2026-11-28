@@ -263,6 +263,12 @@ def build_view(settings: Settings, db_path=None, now: datetime | None = None, li
                              "WHERE status='executed' ORDER BY id DESC LIMIT 50")
         eq = db.conn.execute("SELECT ts, equity_usd FROM equity_snapshots ORDER BY id").fetchall()
         learning = learning_view(db)
+        size_notes = {}
+        for r in _rows(db, "SELECT p.symbol, p.signal_id, e.details_json FROM positions p "
+                         "JOIN risk_evaluations e ON e.signal_id = p.signal_id WHERE e.approved = 1"):
+            n = (json.loads(r["details_json"] or "{}") or {}).get("note")
+            if n:
+                size_notes[r["symbol"]] = n
         agents = agents_view(db, settings, now, ctx)
         whys = {r["symbol"]: json.loads(r["evidence_json"] or "{}").get("why") for r in _rows(
             db, "SELECT p.symbol, s.evidence_json FROM positions p JOIN signals s ON s.id = p.signal_id "
@@ -313,6 +319,7 @@ def build_view(settings: Settings, db_path=None, now: datetime | None = None, li
         "sl": p["stop_loss"], "tp": p["take_profit"], "pnl": p.get("unrealized_pnl_usd"), "leverage": p.get("leverage") or 1,
         "opened_ts": p["opened_ts"], "tv": tv_symbol(p["symbol"], p["asset_class"]),
         "why": whys.get(p["symbol"]),
+        "size_note": size_notes.get(p["symbol"]),
         "overnight": p["strategy"] == settings.swing.strategy} for p in d.get("portfolio", [])]
     trades = [{
         "symbol": c["symbol"], "market": "Crypto" if c["asset_class"] == "crypto" else "Stock", "side": "Long",
@@ -320,7 +327,7 @@ def build_view(settings: Settings, db_path=None, now: datetime | None = None, li
         "sl": c.get("initial_stop"), "tp": c.get("initial_target"), "pnl": c["realized_pnl_usd"],
         "r": c["r_multiple"], "result": exit_reason(c["exit_reason"]),
         "tone": "good" if (c["realized_pnl_usd"] or 0) >= 0 else "bad", "opened_ts": c["opened_ts"],
-        "closed_ts": c["closed_ts"]} for c in closed]
+        "closed_ts": c["closed_ts"], "size_note": size_notes.get(c["symbol"])} for c in closed]
 
     # pipeline: each step = what it does + latest items
     news = d.get("news") or []

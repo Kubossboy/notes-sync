@@ -40,6 +40,8 @@ def risk_verdict(d, p) -> Verdict:
             bits.append(f"at {p.leverage:g}x leverage with the stop before liquidation")
         if p.risk_mult < 1:
             bits.append(f"size cut to {int(p.risk_mult * 100)}%")
+        if getattr(d, "note", None):
+            bits.append(d.note.rstrip("."))
         return _v("risk", 100, [", ".join(bits) + "."], data=data)
     why = ", ".join(PLAIN_RISK.get(c.name, c.name.replace("_", " ")) for c in failed[:3]) or (d.reason or "rejected")
     return _v("risk", 100.0 * (total - len(failed)) / max(total, 1) * 0.4, [f"Blocked: {why}."], hard=True, mult=0.0, data=data)

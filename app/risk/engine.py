@@ -35,13 +35,16 @@ class Sizing:
     rr_net: float | None
     per_unit_loss: float
     per_unit_gain: float
+    capped_to: float | None = None          # D106 liquidity cap, if it shrank the size
+    uncapped_notional: float | None = None
 
 
 def size_position(costs: CostModel, settings: Settings, ac: AssetClass, fill_price: float, stop: float,
                   target: float, equity: float, cash: float, remaining_day: float, leverage: float = 1.0,
-                  risk_pct: float | None = None) -> Sizing:
+                  risk_pct: float | None = None, max_notional: float | None = None) -> Sizing:
     """Pure sizing function shared by the live risk engine and the backtester.
-    Loss at the stop includes entry fee, stop slippage and exit fee; gain at target includes both fees."""
+    Loss at the stop includes entry fee, stop slippage and exit fee; gain at target includes both fees.
+    D106: `max_notional` (liquidity cap) may only SHRINK the size; leverage is unchanged."""
     r, ex = settings.risk, settings.execution
     mk = costs.maker_entry(ac)                       # D101: maker entry + maker TP, taker stop
     fee_b = costs.fee_bps(ac) / 1e4
@@ -56,12 +59,21 @@ def size_position(costs: CostModel, settings: Settings, ac: AssetClass, fill_pri
     qty_risk = eff_budget / per_unit_loss if per_unit_loss > 0 else 0.0
     qty_pos = equity * r.max_position_pct_equity / 100 * leverage / fill_price      # margin <= 50 % of equity
     qty_cash = max(0.0, cash - comm) / (fill_price * (1 / leverage + (2 * fee_b if leverage > 1 else fee_b)))
-    qty = costs.round_qty(min(qty_risk, qty_pos, qty_cash), ac)
+    caps = [qty_risk, qty_pos, qty_cash]
+    qty_liq = (max_notional / fill_price) if max_notional and max_notional > 0 and fill_price > 0 else None
+    if qty_liq is not None:
+        caps.append(qty_liq)
+    raw = min(caps) if caps else 0.0
+    qty = costs.round_qty(max(0.0, raw), ac)          # floor to lot step: never rounds up through the cap
     notional = qty * fill_price
     planned = qty * per_unit_loss + comm
     fees = costs.fee(notional, ac, mk) + costs.fee(qty * target, ac, mk)
     rr = (qty * per_unit_gain - comm) / planned if planned > 0 else None
-    return Sizing(qty, notional, planned, budget, fees, rr, per_unit_loss, per_unit_gain)
+    uncapped = min(qty_risk, qty_pos, qty_cash)
+    capped = qty_liq is not None and uncapped > qty_liq + 1e-12
+    return Sizing(qty, notional, planned, budget, fees, rr, per_unit_loss, per_unit_gain,
+                  capped_to=max_notional if capped else None,
+                  uncapped_notional=uncapped * fill_price if capped else None)
 
 
 @dataclass
@@ -122,6 +134,7 @@ class RiskDecision:
     rr_net: float | None = None
     checks: list[Check] = field(default_factory=list)
     reason: str | None = None
+    note: str | None = None                 # D106: plain-English size note when approved (never a loosened rail)
 
     @property
     def failed(self) -> list[Check]:
@@ -260,8 +273,10 @@ class RiskEngine:
             fee_b = self.costs.fee_bps(ac) / 1e4
             daily_rem = max(0.0, daily_limit - st.daily_loss)
             rp = LV.risk_pct(self.s) if L > 1 else self.r.max_risk_per_trade_pct
+            cap = (q.avg_bar_dollar_volume * self.ex.max_order_pct_bar_dollar_volume / 100
+                   if q.avg_bar_dollar_volume else None)          # D106: shrink to this cap; leverage unchanged
             z = size_position(self.costs, self.s, ac, fill.price, p.stop, p.target, st.equity, st.cash, daily_rem,
-                              L, rp * max(0.0, min(1.0, p.risk_mult)))
+                              L, rp * max(0.0, min(1.0, p.risk_mult)), max_notional=cap)
             qty, notional, planned, budget, fees, rr = z.qty, z.notional, z.planned_risk, z.budget, z.fees, z.rr_net
             remaining_day, comm = daily_rem, 2 * self.ex.commission_per_trade_usd
             add("position_size_positive", qty > 0, qty, None, "after rounding to lot step")
@@ -284,18 +299,28 @@ class RiskEngine:
                       else self.r.min_reward_risk)
             add("net_reward_risk", rr is not None and rr >= min_rr,
                 None if rr is None else round(rr, 3), min_rr, "after fees, spread and slippage")
+            note = None
             if q.avg_bar_dollar_volume:
-                pct = notional / q.avg_bar_dollar_volume * 100
-                add("order_vs_liquidity", pct <= self.ex.max_order_pct_bar_dollar_volume, round(pct, 4),
-                    self.ex.max_order_pct_bar_dollar_volume, "% of average bar dollar volume")
+                pct = notional / q.avg_bar_dollar_volume * 100 if q.avg_bar_dollar_volume else 0.0
+                if z.capped_to is not None:
+                    note = "Size reduced to fit market liquidity"
+                    add("order_vs_liquidity", pct <= self.ex.max_order_pct_bar_dollar_volume + 1e-9, round(pct, 4),
+                        self.ex.max_order_pct_bar_dollar_volume,
+                        f"{note} (${z.uncapped_notional:,.0f} → ${notional:,.0f}; {self.ex.max_order_pct_bar_dollar_volume:g}% of average bar volume; {L:g}x leverage unchanged)")
+                else:
+                    add("order_vs_liquidity", pct <= self.ex.max_order_pct_bar_dollar_volume, round(pct, 4),
+                        self.ex.max_order_pct_bar_dollar_volume, "% of average bar dollar volume")
             d = RiskDecision(eid, False, qty, round(notional, 6), round(planned, 6), round(budget, 6),
-                             fill.price, round(fees, 6), None if rr is None else round(rr, 3), C)
+                             fill.price, round(fees, 6), None if rr is None else round(rr, 3), C, note=note)
         else:
             add("sizing_possible", False, detail="invalid levels or no reliable quote")
         d.checks = C
         d.approved = all(c.passed for c in C)
         d.reason = None if d.approved else "; ".join(f"{c.name}" + (f" ({c.detail})" if c.detail else "")
                                                        for c in C if not c.passed)
+        if d.note and d.approved:
+            self.db.log_event("size_reduced_liquidity", "risk",
+                              f"{p.symbol}: {d.note} (${d.notional:,.0f} notional, {p.leverage:g}x).", "info")
         return d
 
     # ------------------------------------------------------------------ journal
@@ -311,7 +336,8 @@ class RiskEngine:
                 "day_start_equity_usd": st.day_start_equity if st else None,
                 "daily_loss_usd": st.daily_loss if st else None, "reason": d.reason,
                 "details_json": json.dumps({"proposal": {k: (v.isoformat() if isinstance(v, datetime) else
-                                                             getattr(v, "value", v)) for k, v in asdict(p).items()}})})
+                                                             getattr(v, "value", v)) for k, v in asdict(p).items()},
+                                            "note": d.note, "downsized": bool(d.note)})})
             for c in d.checks:
                 self.db.insert("risk_checks", {
                     "ts": ts, "signal_id": p.signal_id, "check_name": c.name, "passed": int(c.passed),

@@ -511,3 +511,24 @@ Rule: a strategy is enabled in a regime only if that cell is positive both IS an
   last 24 h, five chips (score + colour), expand for each reason and the Risk Engine's final call.
 - **Tests:** `tests/test_d105.py` (risk veto always wins, analysts cannot loosen rails or raise size, consensus
   weights / hard rejects / advisory vs enforced, persistence + pruning, dashboard view).
+
+## D106 — Shrink to the liquidity cap instead of rejecting (2026-11-28)
+- **Rule (unchanged):** a new order may be at most `execution.max_order_pct_bar_dollar_volume` (1%) of average bar
+  dollar volume. Leverage is not changed.
+- **Change:** if the sized order would exceed that cap, the Risk Engine now **shrinks qty/notional to the cap**
+  (floored to the lot step, so it never rounds up through the cap) and **re-runs the other rails** on the smaller
+  order (net R:R, min notional / fees, risk %, cash/margin, stop-before-liquidation). It rejects only if the
+  downsized order still fails a rail or is too small to be meaningful (`min_notional_usd`).
+- **Why:** at 100x isolated leverage the size hits ~50% of equity in notional (~$70k on a $1,400 account). That
+  routinely failed the 1% cap on ETH/SOL (18–42% of bar volume) even when the setup was otherwise valid. The cap is
+  a limit on size, not a reason to skip a good idea at a smaller size.
+- **Audit / dashboard:** check `order_vs_liquidity` still exists and now *passes* after the shrink; its detail and
+  `risk_evaluations.details_json.note` (and the system event `size_reduced_liquidity`) use the plain-English sentence
+  **"Size reduced to fit market liquidity"**, shown on the open/closed trade cards and in the Analyst team's Risk
+  Engine verdict.
+- **Replay of the Thu 26 / Fri 27 candidates** (same fills, post-scalp levels, 100x, $1,394.80 equity, recorded
+  bar volume, then-live rails: market entry / lev_min R:R 1.0 / min score 40). ETH-USD #68 volatility_expansion and
+  #69 trend_continuation: size shrinks to $3,741.92 notional (2.197331 ETH, 1% of $374,192 ADV, 100x unchanged,
+  note set) and is **still rejected on net R:R 0.789 < 1.0** — liquidity now passes. SOL-USD #77 trend_continuation
+  and #79 orderbook_imbalance: **approved** at $1,673.43 / $1,708.07 notional (22.791958 / 23.263711 SOL, 100x
+  unchanged, planned risk $7.36 / $7.51, net R:R 1.253, note "Size reduced to fit market liquidity").
