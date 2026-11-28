@@ -569,3 +569,36 @@ Rule: a strategy is enabled in a regime only if that cell is positive both IS an
   notional** cap (`max_position_pct_equity`) as the gap-worst-case limit. It *may* take the 3% risk budget
   when the 2×ATR stop is tight enough that 3% / stop-distance ≤ 50% notional; when the stop is wider, size
   stays capped at 50% notional and planned risk comes in below 3%. Overnight never uses leverage.
+
+## D109 — temporary paper fee-off window (2026-11-28)
+- **Request:** Kubiqq asked to turn paper fees off until tomorrow so he can see how the bot
+  behaves without them, and to turn them back on automatically tomorrow ("zítra je zas vrát").
+- **Window:** `fees.disabled_from: 2026-11-28T17:00:00+01:00` to
+  `fees.disabled_until: 2026-11-29T18:00:00+01:00` (Europe/Prague). Fees are off for any
+  evaluation / fill whose timestamp is in `[from, until)` and come back **on at 18:00 sharp**.
+  A call that does not pass a timestamp keeps charging (so unit tests and historical backtests
+  are not wall-clock dependent). Historical bar times fall outside the window, so research
+  backtests stay on the live fee model.
+- **What is waived:** taker / maker fee bps and the per-order commission, in fills, in the
+  Risk Engine's net R:R / cash-and-fee / sizing maths, in the scanner's net R:R and
+  vol-vs-cost gates (`cost_bps_per_side`), and in trade-management exit-fee terms. There is
+  no perpetual-funding model in ATLAS, so nothing else to switch.
+- **What stays on:** slippage (maker and taker) and the D107 Bybit book-walk VWAP fill. Those
+  are not fees.
+- **R:R during the window:** the net R:R filter (scanner and Risk Engine) is computed
+  **without fee terms**, so some setups that would fail "after fees" can pass. Slippage and
+  spread stay in the number. After the deadline the same setup is judged with fees again.
+- **Shadow accounting:** every waived fill stores `fee_usd = 0` (what was charged) plus
+  `gross_fee_usd` (what the fee would have been) and `fees_waived = 1`. Positions keep
+  `fees_usd` as the charged total, `gross_fees_usd` as the would-be total, and `fees_waived = 1`
+  if any fill in the trade was waived. An entry opened in the window and closed after 18:00
+  keeps the entry waiver and **charges the exit fee**. Realized P&L is price change minus
+  charged fees; with-fees shadow P&L is price change minus `gross_fees_usd`.
+- **Dashboard:** on the Home card, a small note "Test bez poplatků do ne 29.11 18:00" plus
+  window P&L without fees vs with fees. Hidden automatically after the deadline (export time
+  and in the browser, so a slightly stale snapshot also disappears at 18:00).
+- **Reverse:** after 29.11 18:00 the switch is already inert. To end the test early, delete
+  or move `fees.disabled_until` in `config/default.yaml`. Leave the new DB columns: they are
+  harmless when fees are on (`gross_fees_usd` equals `fees_usd`, `fees_waived = 0`).
+- **Tests:** `tests/test_d109.py`.
+

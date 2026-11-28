@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
 
@@ -400,6 +401,41 @@ class AgentsSection(_Strict):
     retention_days: float = Field(14, gt=0)
 
 
+
+class FeesSection(_Strict):
+    """D109: optional time-bounded paper fee waiver. Slippage / book-walk stay on. Auto-expires."""
+    disabled_from: datetime | None = None
+    disabled_until: datetime | None = None
+
+    @field_validator("disabled_from", "disabled_until", mode="before")
+    @classmethod
+    def _ts(cls, v):
+        if v is None or v == "":
+            return None
+        if isinstance(v, datetime):
+            return v if v.tzinfo else v.replace(tzinfo=timezone.utc)
+        dt = datetime.fromisoformat(str(v).replace("Z", "+00:00"))
+        return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+    @model_validator(mode="after")
+    def _order(self):
+        if self.disabled_from and self.disabled_until and self.disabled_from >= self.disabled_until:
+            raise ValueError("fees.disabled_from must be before fees.disabled_until")
+        return self
+
+    def active(self, at: datetime | None) -> bool:
+        """True only when a timestamp is given and it falls in [from, until). Bare calls keep fees on."""
+        if at is None or self.disabled_until is None:
+            return False
+        t = at if at.tzinfo else at.replace(tzinfo=timezone.utc)
+        if self.disabled_from is not None:
+            start = self.disabled_from if self.disabled_from.tzinfo else self.disabled_from.replace(tzinfo=timezone.utc)
+            if t < start:
+                return False
+        until = self.disabled_until if self.disabled_until.tzinfo else self.disabled_until.replace(tzinfo=timezone.utc)
+        return t < until
+
+
 class Settings(_Strict):
     app: AppSection = AppSection()
     paths: PathsSection = PathsSection()
@@ -418,6 +454,10 @@ class Settings(_Strict):
     swing: SwingSection = SwingSection()
     learning: LearningSection = LearningSection()
     agents: AgentsSection = AgentsSection()
+    fees: FeesSection = FeesSection()
+
+    def fees_off(self, at: datetime | None = None) -> bool:
+        return self.fees.active(at)
 
     def config_hash(self) -> str:
         blob = json.dumps(self.model_dump(mode="json"), sort_keys=True).encode()

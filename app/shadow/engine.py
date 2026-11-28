@@ -80,12 +80,13 @@ class ShadowEngine:
             if fill.price <= r["stop_loss"]:
                 continue
             qty = self._risk_budget() / (fill.price - r["stop_loss"])
-            fee = self.costs.fee(qty * fill.price, ac, self.costs.maker_entry(ac))
+            fee, gross, waived = self.costs.fee_charge(qty * fill.price, ac, self.costs.maker_entry(ac), at=now)
             self.db.insert("shadow_positions", {
                 "opened_ts": now.isoformat(), "signal_id": r["id"], "symbol": r["symbol"], "asset_class": ac.value,
                 "strategy": r["strategy"], "timeframe": r["timeframe"], "validation_status": r["validation_status"],
                 "entry_price": fill.price, "stop_loss": r["stop_loss"], "take_profit": r["take_profit"], "initial_stop": r["stop_loss"], "initial_target": r["take_profit"],
-                "quantity": qty, "planned_risk_usd": self._risk_budget(), "entry_fee_usd": fee, "mark_price": fill.price})
+                "quantity": qty, "planned_risk_usd": self._risk_budget(), "entry_fee_usd": fee, "mark_price": fill.price,
+                "gross_entry_fee_usd": gross, "fees_waived": int(waived)})
             out.append({"symbol": r["symbol"], "strategy": r["strategy"], "entry": fill.price})
         return out
 
@@ -148,21 +149,28 @@ class ShadowEngine:
 
     def _close(self, pos: dict, px: float, reason: str, now: datetime) -> dict:
         ac = AssetClass(pos["asset_class"])
-        exit_fee = self.costs.fee(pos["quantity"] * px, ac, reason == "take_profit" and self.costs.maker_entry(ac))
+        exit_fee, exit_gross, exit_waived = self.costs.fee_charge(
+            pos["quantity"] * px, ac, reason == "take_profit" and self.costs.maker_entry(ac), at=now)
         fees = pos["entry_fee_usd"] + exit_fee
+        keys = pos.keys() if hasattr(pos, "keys") else pos
+        entry_gross = pos["gross_entry_fee_usd"] if "gross_entry_fee_usd" in keys and pos["gross_entry_fee_usd"] is not None else pos["entry_fee_usd"]
+        gross_fees = entry_gross + exit_gross
+        waived = int(pos["fees_waived"] or 0) if "fees_waived" in keys else 0
+        waived = waived or int(exit_waived)
         pnl = (px - pos["entry_price"]) * pos["quantity"] - fees
         r = pnl / pos["planned_risk_usd"]
         ts = now.isoformat()
         with self.db.transaction():
             self.db.conn.execute("UPDATE shadow_positions SET status='closed', closed_ts=?, exit_price=?, exit_reason=?, "
-                                 "pnl_usd=?, r_multiple=?, mark_price=? WHERE id=? AND status='open'",
-                                 (ts, px, reason, round(pnl, 8), round(r, 6), px, pos["id"]))
+                                 "pnl_usd=?, r_multiple=?, mark_price=?, fees_waived=? WHERE id=? AND status='open'",
+                                 (ts, px, reason, round(pnl, 8), round(r, 6), px, waived, pos["id"]))
             self.db.insert("shadow_trades", {
                 "ts": ts, "shadow_position_id": pos["id"], "signal_id": pos["signal_id"], "symbol": pos["symbol"],
                 "asset_class": ac.value, "strategy": pos["strategy"], "opened_ts": pos["opened_ts"], "closed_ts": ts,
                 "entry_price": pos["entry_price"], "exit_price": px, "quantity": pos["quantity"],
                 "planned_risk_usd": pos["planned_risk_usd"], "fees_usd": round(fees, 8), "pnl_usd": round(pnl, 8),
-                "r_multiple": round(r, 6), "exit_reason": reason})
+                "r_multiple": round(r, 6), "exit_reason": reason,
+                "gross_fees_usd": round(gross_fees, 8), "fees_waived": waived})
         return {"symbol": pos["symbol"], "strategy": pos["strategy"], "reason": reason, "pnl": round(pnl, 4), "r": round(r, 3)}
 
     # ------------------------------------------------------------------ promotion / demotion

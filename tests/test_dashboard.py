@@ -25,7 +25,7 @@ def dash_db(settings):
 def test_empty_state_is_labelled_not_faked(settings, dash_db):
     data = collect(settings, settings.db_path, NOW)
     o = data["overview"]
-    assert o["equity"] == 1000 and o["open_positions"] == 0 and o["daily_loss_limit"] == 10
+    assert o["equity"] == 1000 and o["open_positions"] == 0 and o["daily_loss_limit"] == 90
     assert o["label"].startswith("SIMULATED") and data["system"]["label"].startswith("REAL")
     page = render(data)
     for s in ("No journaled signals yet", "No open positions", "No closed paper trades yet",

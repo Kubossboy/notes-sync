@@ -43,6 +43,13 @@ execution:
   max_quote_age_seconds: 90
   alpaca_paper_orders_enabled: true    # Alpaca PAPER mirror (paper-api only), approved by Kubiqq 2026-11-24 (DECISIONS D85)
 
+
+# D109: temporary paper fee-off window (auto-expires Sun 29.11 18:00 Europe/Prague).
+# Slippage and the Bybit book-walk fill (D107) stay on. After the deadline, fees resume with no further change.
+fees:
+  disabled_from: "2026-11-28T17:00:00+01:00"
+  disabled_until: "2026-11-29T18:00:00+01:00"
+
 portfolio:
   starting_equity_usd: 1000.0
   base_currency: "USD"

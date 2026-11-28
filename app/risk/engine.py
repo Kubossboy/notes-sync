@@ -37,24 +37,29 @@ class Sizing:
     per_unit_gain: float
     capped_to: float | None = None          # D106 liquidity cap, if it shrank the size
     uncapped_notional: float | None = None
+    gross_fees: float = 0.0                 # D109: would-be fees even when waived
+    fees_waived: bool = False
 
 
 def size_position(costs: CostModel, settings: Settings, ac: AssetClass, fill_price: float, stop: float,
                   target: float, equity: float, cash: float, remaining_day: float, leverage: float = 1.0,
-                  risk_pct: float | None = None, max_notional: float | None = None) -> Sizing:
+                  risk_pct: float | None = None, max_notional: float | None = None,
+                  now: datetime | None = None) -> Sizing:
     """Pure sizing function shared by the live risk engine and the backtester.
     Loss at the stop includes entry fee, stop slippage and exit fee; gain at target includes both fees.
-    D106: `max_notional` (liquidity cap) may only SHRINK the size; leverage is unchanged."""
+    D106: `max_notional` (liquidity cap) may only SHRINK the size; leverage is unchanged.
+    D109: when fees are waived at `now`, fee terms drop out of R:R and sizing (slippage stays)."""
     r, ex = settings.risk, settings.execution
     mk = costs.maker_entry(ac)                       # D101: maker entry + maker TP, taker stop
-    fee_b = costs.fee_bps(ac) / 1e4
-    fee_m = costs.fee_bps(ac, maker=mk) / 1e4
+    waived = costs.fees_disabled(now)
+    fee_b = costs.fee_bps(ac, at=now) / 1e4
+    fee_m = costs.fee_bps(ac, maker=mk, at=now) / 1e4
     stop_exit = stop * (1 - costs.slip(ac))
     tgt_exit = target * (1 - costs.maker_slip()) if mk else target
     per_unit_loss = (fill_price - stop_exit) + fill_price * fee_m + stop_exit * fee_b
     per_unit_gain = (tgt_exit - fill_price) - fill_price * fee_m - tgt_exit * fee_m
     budget = equity * (r.max_risk_per_trade_pct if risk_pct is None else risk_pct) / 100
-    comm = 2 * ex.commission_per_trade_usd
+    comm = 2 * costs.commission(at=now)
     eff_budget = max(0.0, min(budget, remaining_day) - comm)
     qty_risk = eff_budget / per_unit_loss if per_unit_loss > 0 else 0.0
     qty_pos = equity * r.max_position_pct_equity / 100 * leverage / fill_price      # margin <= 50 % of equity
@@ -67,13 +72,15 @@ def size_position(costs: CostModel, settings: Settings, ac: AssetClass, fill_pri
     qty = costs.round_qty(max(0.0, raw), ac)          # floor to lot step: never rounds up through the cap
     notional = qty * fill_price
     planned = qty * per_unit_loss + comm
-    fees = costs.fee(notional, ac, mk) + costs.fee(qty * target, ac, mk)
+    gross = costs.gross_fee(notional, ac, mk) + costs.gross_fee(qty * target, ac, mk)
+    fees = 0.0 if waived else gross
     rr = (qty * per_unit_gain - comm) / planned if planned > 0 else None
     uncapped = min(qty_risk, qty_pos, qty_cash)
     capped = qty_liq is not None and uncapped > qty_liq + 1e-12
     return Sizing(qty, notional, planned, budget, fees, rr, per_unit_loss, per_unit_gain,
                   capped_to=max_notional if capped else None,
-                  uncapped_notional=uncapped * fill_price if capped else None)
+                  uncapped_notional=uncapped * fill_price if capped else None,
+                  gross_fees=gross, fees_waived=waived)
 
 
 @dataclass
@@ -137,6 +144,8 @@ class RiskDecision:
     checks: list[Check] = field(default_factory=list)
     reason: str | None = None
     note: str | None = None                 # D106: plain-English size note when approved (never a loosened rail)
+    fees_waived: bool = False               # D109
+    est_gross_fees_usd: float = 0.0
 
     @property
     def failed(self) -> list[Check]:
@@ -272,15 +281,15 @@ class RiskEngine:
             drift = (fill.price - p.entry) / r_unit
             add("no_chasing_entry_drift", drift <= self.r.max_entry_drift_r, round(drift, 3),
                 self.r.max_entry_drift_r, "R units between signal entry and expected fill")
-            fee_b = self.costs.fee_bps(ac) / 1e4
+            fee_b = self.costs.fee_bps(ac, at=now) / 1e4
             daily_rem = max(0.0, daily_limit - st.daily_loss)
             rp = LV.risk_pct(self.s) if L > 1 else self.r.max_risk_per_trade_pct
             from app.risk.liquidity import cap_detail, order_cap
             cap, liq_meta = order_cap(self.s, ac, p.symbol, q)    # D107 book+turnover; D106 shrink; leverage unchanged
             z = size_position(self.costs, self.s, ac, fill.price, p.stop, p.target, st.equity, st.cash, daily_rem,
-                              L, rp * max(0.0, min(1.0, p.risk_mult)), max_notional=cap)
+                              L, rp * max(0.0, min(1.0, p.risk_mult)), max_notional=cap, now=now)
             qty, notional, planned, budget, fees, rr = z.qty, z.notional, z.planned_risk, z.budget, z.fees, z.rr_net
-            remaining_day, comm = daily_rem, 2 * self.ex.commission_per_trade_usd
+            remaining_day, comm = daily_rem, 2 * self.costs.commission(at=now)
             add("position_size_positive", qty > 0, qty, None, "after rounding to lot step")
             add("min_notional", notional >= self.ex.min_notional_usd, round(notional, 4), self.ex.min_notional_usd)
             add("risk_within_limit", planned <= budget + 1e-9, round(planned, 4), round(budget, 4),
@@ -299,8 +308,15 @@ class RiskEngine:
             min_rr = self.r.lev_min_reward_risk if L > 1 else (self.s.validation.forward_test_min_reward_risk
                       if p.validation_status == "forward_test" and p.strategy in self.s.validation.forward_test_strategies
                       else self.r.min_reward_risk)
+            until = self.s.fees.disabled_until
+            if z.fees_waived and until is not None:
+                from zoneinfo import ZoneInfo
+                local = until.astimezone(ZoneInfo("Europe/Prague"))
+                rr_detail = f"spread and slippage (fees off until {local.day}.{local.month} {local.strftime('%H:%M')})"
+            else:
+                rr_detail = "after fees, spread and slippage"
             add("net_reward_risk", rr is not None and rr >= min_rr,
-                None if rr is None else round(rr, 3), min_rr, "after fees, spread and slippage")
+                None if rr is None else round(rr, 3), min_rr, rr_detail)
             note = None
             if cap is not None:
                 if z.capped_to is not None:
@@ -312,7 +328,8 @@ class RiskEngine:
                 if walked.price > 0:
                     fill = walked
             d = RiskDecision(eid, False, qty, round(notional, 6), round(planned, 6), round(budget, 6),
-                             fill.price, round(fees, 6), None if rr is None else round(rr, 3), C, note=note)
+                             fill.price, round(fees, 6), None if rr is None else round(rr, 3), C, note=note,
+                             fees_waived=z.fees_waived, est_gross_fees_usd=round(z.gross_fees, 6))
         else:
             add("sizing_possible", False, detail="invalid levels or no reliable quote")
         d.checks = C
@@ -338,7 +355,9 @@ class RiskEngine:
                 "daily_loss_usd": st.daily_loss if st else None, "reason": d.reason,
                 "details_json": json.dumps({"proposal": {k: (v.isoformat() if isinstance(v, datetime) else
                                                              getattr(v, "value", v)) for k, v in asdict(p).items()},
-                                            "note": d.note, "downsized": bool(d.note)})})
+                                            "note": d.note, "downsized": bool(d.note),
+                                            "fees_waived": bool(getattr(d, "fees_waived", False)),
+                                            "est_gross_fees_usd": getattr(d, "est_gross_fees_usd", None)})})
             for c in d.checks:
                 self.db.insert("risk_checks", {
                     "ts": ts, "signal_id": p.signal_id, "check_name": c.name, "passed": int(c.passed),

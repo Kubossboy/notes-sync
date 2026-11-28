@@ -176,7 +176,7 @@ class Scanner:
             news_ctx = self.news.symbol_context(sym, ac.value, now or datetime.now(timezone.utc))
         sentiment = combine_sentiment(news_ctx, df, self._market_trend)
         ctx = StrategyContext(sym, ac, tf, df, df_all if stock else None, levels, book, history,
-                              now, cost_bps_per_side(self.settings, ac, spread), news_ctx, sentiment)
+                              now, cost_bps_per_side(self.settings, ac, spread, at=now), news_ctx, sentiment)
         info["news"] = None if news_ctx is None else {
             "events": news_ctx["events"], "aggregate": news_ctx["aggregate"], "healthy": news_ctx["health"]["healthy"],
             "negative_high_verified": len(news_ctx["negative_high_verified"]),

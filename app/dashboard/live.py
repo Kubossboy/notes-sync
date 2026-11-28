@@ -247,12 +247,60 @@ def regime_view(settings: Settings, regs: dict) -> list[dict]:
     return out
 
 
+
+_WD = ("po", "út", "st", "čt", "pá", "so", "ne")
+
+
+def fee_test_label(until: datetime) -> str:
+    from zoneinfo import ZoneInfo
+    local = until.astimezone(ZoneInfo("Europe/Prague"))
+    return f"Test bez poplatků do {_WD[local.weekday()]} {local.day}.{local.month} {local.strftime('%H:%M')}"
+
+
+def fee_test_view(settings: Settings, db, now: datetime) -> dict | None:
+    """Home-tab note for the D109 fee-off window. Hidden before/after the window."""
+    fees = settings.fees
+    if not fees.disabled_until:
+        return None
+    if not settings.fees_off(now):
+        return None
+    without = with_fees = 0.0
+    n = 0
+    cols = {r[1] for r in db.conn.execute("PRAGMA table_info(positions)")}
+    if "fees_waived" in cols:
+        for r in _rows(db, "SELECT status, quantity, entry_price, exit_price, mark_price, fees_usd, "
+                           "realized_pnl_usd, COALESCE(gross_fees_usd, fees_usd) AS gross, fees_waived "
+                           "FROM positions WHERE fees_waived=1"):
+            qty = r["quantity"] or 0.0
+            entry = r["entry_price"] or 0.0
+            if r["status"] == "closed":
+                actual = r["realized_pnl_usd"] if r["realized_pnl_usd"] is not None else 0.0
+                px = r["exit_price"] or entry
+            else:
+                px = r["mark_price"] or entry
+                actual = (px - entry) * qty - (r["fees_usd"] or 0.0)
+            gross = r["gross"] if r["gross"] is not None else (r["fees_usd"] or 0.0)
+            without += actual
+            with_fees += (px - entry) * qty - gross
+            n += 1
+    return {
+        "active": True,
+        "from": fees.disabled_from.isoformat() if fees.disabled_from else None,
+        "until": fees.disabled_until.isoformat(),
+        "label": fee_test_label(fees.disabled_until),
+        "pnl_without_fees": round(without, 2),
+        "pnl_with_fees": round(with_fees, 2),
+        "n_trades": n,
+    }
+
+
 def build_view(settings: Settings, db_path=None, now: datetime | None = None, live_prices: bool = False) -> dict:
     now = now or datetime.now(timezone.utc)
     ctx = _Ctx(settings)
     d = collect(settings, db_path, now=now, live_prices=live_prices)
     db = ReadOnlyDB(db_path or settings.db_path)
     day_ago = (now - timedelta(hours=24)).isoformat()
+    fee_test = None
     try:
         runs = _rows(db, "SELECT id, started_ts, finished_ts, scanner, summary_json FROM scan_runs "
                          "WHERE mode='live' AND started_ts >= ? ORDER BY id DESC LIMIT 400", (day_ago,))
@@ -276,6 +324,7 @@ def build_view(settings: Settings, db_path=None, now: datetime | None = None, li
         regs = {k: json.loads(v) for k, v in db.conn.execute(
             "SELECT key, value_json FROM system_state WHERE key IN ('regime_stock', 'regime_crypto', "
             "'llm_news_summary', 'llm_verdicts', 'llm_budget')").fetchall()}
+        fee_test = fee_test_view(settings, db, now)
     finally:
         db.close()
     executed_by_run: dict = {}
@@ -440,4 +489,5 @@ def build_view(settings: Settings, db_path=None, now: datetime | None = None, li
         "llm": llm_view(settings, regs),
         "learning": learning,
         "agents": agents,
+        "fee_test": fee_test,
     }

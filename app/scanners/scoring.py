@@ -102,10 +102,17 @@ def is_momentum(ctx: StrategyContext, settings: Settings) -> bool:
     return bool(float(df["close"].iloc[-1]) > prior and rv is not None and rv >= settings.scanner.momentum_rvol)
 
 
-def cost_bps_per_side(settings: Settings, ac: AssetClass, spread_bps: float | None = None) -> float:
+def cost_bps_per_side(settings: Settings, ac: AssetClass, spread_bps: float | None = None,
+                      at=None) -> float:
+    """Round-trip cost bps used by the scanner's net R:R and vol-vs-cost gates.
+    D109: fee bps drop out when `at` falls inside the fee-off window; slippage / spread stay."""
     ex = settings.execution
-    base = (ex.crypto_fee_bps + ex.slippage_bps_crypto) if ac == AssetClass.CRYPTO else (
-        ex.stock_fee_bps + ex.slippage_bps_stock)
+    if ac == AssetClass.CRYPTO:
+        fee = 0.0 if settings.fees_off(at) else ex.crypto_fee_bps
+        base = fee + ex.slippage_bps_crypto
+    else:
+        fee = 0.0 if settings.fees_off(at) else ex.stock_fee_bps
+        base = fee + ex.slippage_bps_stock
     return base + (spread_bps / 2 if spread_bps else 0.0)
 
 

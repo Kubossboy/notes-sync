@@ -73,6 +73,10 @@ body{margin:0;min-height:100dvh;color:var(--txt);background:radial-gradient(1200
 .pnl.up{background:rgba(34,227,154,.14);color:var(--up)}
 .pnl.dn{background:rgba(255,77,109,.16);color:var(--dn)}
 .sub{color:var(--mut);font-size:13px;margin-top:8px;line-height:1.4}
+.fee-note{display:none;margin-top:10px;padding:8px 11px;border-radius:12px;background:rgba(255,176,32,.12);border:1px solid rgba(255,176,32,.28);font-size:13px;line-height:1.4}
+.fee-note.on{display:block}
+.fee-note b{display:block;font-weight:700}
+.fee-note .k{margin-top:2px}
 #eq{height:160px;margin-top:14px}
 h2{font-size:16px;font-weight:750;margin:0 0 12px;display:flex;justify-content:space-between;align-items:baseline;gap:8px;line-height:1.3}
 h2 .tag{font-size:10px;font-weight:800;letter-spacing:.06em;padding:3px 8px;border-radius:999px;background:var(--grad);color:#fff}
@@ -203,6 +207,7 @@ td.r{min-width:0;color:var(--mut)}
   <div class="big" id="eqv"><span class="skel skel-eq">$0,000.00</span></div>
   <span class="pnl" id="pnl"><span class="skel skel-pnl">+$000.00</span></span>
   <div class="sub" id="eqsub">Started with $1,000</div>
+  <div id="fee-note" class="fee-note" hidden></div>
   <div id="eq"></div>
 </section>
 
@@ -361,6 +366,11 @@ function render(d){
  $("eqv").textContent=usd(s.equity);
  const pct=s.start_equity?s.total_pnl/s.start_equity*100:0;const p=$("pnl");p.textContent=`${sg(s.total_pnl)}${usd(s.total_pnl)} (${sg(pct)}${pct.toFixed(1)}%)`;p.className="pnl "+cls(s.total_pnl);
  $("eqsub").innerHTML=`Started with ${usd(s.start_equity,0)} · today <span class="${cls(s.daily_pnl)}">${sg(s.daily_pnl)}${usd(s.daily_pnl)}</span>`;
+ (function(){const el=$("fee-note");if(!el)return;const f=d.fee_test;
+  if(!f||!f.until||Date.now()>=new Date(f.until).getTime()){el.hidden=true;el.classList.remove("on");el.innerHTML="";return;}
+  el.hidden=false;el.classList.add("on");
+  el.innerHTML=`<b>${esc(f.label)}</b><span class="k">Bez poplatků ${sg(f.pnl_without_fees)}${usd(f.pnl_without_fees)} · s poplatky ${sg(f.pnl_with_fees)}${usd(f.pnl_with_fees)}</span>`;
+ })();
  $("pipe").innerHTML=d.pipeline.map(x=>`<details class="step" data-k="p-${x.key}"><summary><div class="ic"><svg viewBox="0 0 24 24">${ICONS[x.icon]||""}</svg></div>
   <div class="t"><div class="l">${esc(x.label)}</div><div class="x">${esc(x.latest)}</div></div><div class="cnt">${x.count}</div></summary>
   <div class="sbody"><div class="desc">${esc(x.desc)}</div><div class="items">${x.items.length?x.items.map(i=>`<div class="${i.tone}"><span class="ts">${hm(i.ts)}</span>${esc(i.text)}</div>`).join(""):empty("Nothing yet","This step will fill in after the next run.")}</div></div></details>`).join("");

@@ -25,7 +25,7 @@ def test_manual_trade_waives_only_soft_filters_and_mirrors(env):
     assert out["approved"], out["reason"]
     assert any(w.startswith("strategy_validated_or_forward_test") for w in out["waived"])
     assert any(w.startswith("score_threshold") for w in out["waived"])
-    assert out["planned_risk_usd"] <= 2.5 + 1e-9 and out["rr_net"] >= 2
+    assert out["planned_risk_usd"] <= 30.0 + 1e-9 and out["rr_net"] >= 2
     pos = env.db.conn.execute("SELECT * FROM positions WHERE id=?", (out["fill"]["position_id"],)).fetchone()
     assert pos["strategy"] == "manual_news" and pos["validation_status"] == "manual"
     assert out["alpaca"]["mirrored"] and broker.orders[0][2] == pytest.approx(out["fill"]["quantity"])

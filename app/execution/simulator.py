@@ -45,7 +45,9 @@ class PaperSimulator:
         qty = d.quantity
         notional = qty * fill.price
         mk = self.costs.maker_entry(ac)
-        fee = self.costs.fee(notional, ac, mk)
+        fee, gross, waived = self.costs.fee_charge(notional, ac, mk, at=now)
+        fee_note = (f"fee 0bps (waived, would be {self.costs.raw_fee_bps(ac, mk)}bps / ${gross:.4f})"
+                    if waived else f"fee {self.costs.fee_bps(ac, mk, at=now)}bps")
         coid = f"atlas-entry-sig{p.signal_id}" if p.signal_id is not None else f"atlas-entry-{d.evaluation_id}"
         ts = now.isoformat()
         try:
@@ -60,12 +62,14 @@ class PaperSimulator:
                 self.db.insert("simulated_fills", {
                     "ts": ts, "order_id": oid, "fill_price": fill.price, "quantity": qty, "fee_usd": fee,
                     "slippage_usd": fill.slippage_per_unit * qty, "reference_price": fill.reference,
-                    "assumptions": fill.assumption + f"; fee {self.costs.fee_bps(ac, mk)}bps"})
+                    "assumptions": fill.assumption + f"; {fee_note}",
+                    "gross_fee_usd": gross, "fees_waived": int(waived)})
                 pid = self.db.insert("positions", {
                     "opened_ts": ts, "symbol": p.symbol, "asset_class": ac.value, "strategy": p.strategy,
                     "direction": "long", "quantity": qty, "entry_price": fill.price, "stop_loss": p.stop,
                     "take_profit": p.target, "fees_usd": fee, "slippage_usd": fill.slippage_per_unit * qty,
                     "unrealized_pnl_usd": -fee, "status": "open", "entry_order_id": oid,
+                    "gross_fees_usd": gross, "fees_waived": int(waived),
                     "signal_id": p.signal_id, "planned_risk_usd": d.planned_risk_usd, "initial_stop": p.stop, "initial_target": p.target,
                     "leverage": p.leverage, "margin_usd": notional / p.leverage,
                     "liquidation_price": liq_price(fill.price, p.leverage, self.s.execution.maintenance_margin_pct),
@@ -94,7 +98,9 @@ class PaperSimulator:
         ac = AssetClass(pos["asset_class"])
         qty = pos["quantity"]
         mk = reason == "take_profit" and self.costs.maker_entry(ac)     # D101: TP limit = maker, rest taker
-        fee = self.costs.fee(qty * fill.price, ac, mk)
+        fee, gross, waived = self.costs.fee_charge(qty * fill.price, ac, mk, at=now)
+        fee_note = (f"fee 0bps (waived, would be {self.costs.raw_fee_bps(ac, mk)}bps / ${gross:.4f})"
+                    if waived else f"fee {self.costs.fee_bps(ac, mk, at=now)}bps")
         coid = f"atlas-exit-pos{pos['id']}"
         ts = now.isoformat()
         with self.db.transaction():
@@ -112,17 +118,23 @@ class PaperSimulator:
             self.db.insert("simulated_fills", {
                 "ts": ts, "order_id": oid, "fill_price": fill.price, "quantity": qty, "fee_usd": fee,
                 "slippage_usd": fill.slippage_per_unit * qty, "reference_price": fill.reference,
-                "assumptions": fill.assumption + f"; fee {self.costs.fee_bps(ac)}bps"})
+                "assumptions": fill.assumption + f"; {fee_note}",
+                "gross_fee_usd": gross, "fees_waived": int(waived)})
             fees = pos["fees_usd"] + fee
+            keys = pos.keys() if hasattr(pos, "keys") else pos
+            entry_gross = pos["gross_fees_usd"] if "gross_fees_usd" in keys and pos["gross_fees_usd"] is not None else pos["fees_usd"]
+            gross_fees = entry_gross + gross
+            prior_waived = int(pos["fees_waived"] or 0) if "fees_waived" in keys else 0
+            waived_pos = prior_waived or int(waived)
             pnl = (fill.price - pos["entry_price"]) * qty - fees
             r_mult = pnl / pos["planned_risk_usd"] if pos["planned_risk_usd"] else None
             self.db.conn.execute(
                 "UPDATE positions SET status='closed', closed_ts=?, exit_price=?, fees_usd=?, slippage_usd=?, "
                 "realized_pnl_usd=?, unrealized_pnl_usd=0, exit_reason=?, exit_order_id=?, r_multiple=?, "
-                "mark_price=?, mark_ts=?, trading_day_closed=? WHERE id=?",
+                "mark_price=?, mark_ts=?, trading_day_closed=?, gross_fees_usd=?, fees_waived=? WHERE id=?",
                 (ts, fill.price, fees, pos["slippage_usd"] + fill.slippage_per_unit * qty, round(pnl, 8), reason,
                  oid, None if r_mult is None else round(r_mult, 4), fill.price, ts,
-                 trading_day_of(now).isoformat(), pos["id"]))
+                 trading_day_of(now).isoformat(), gross_fees, waived_pos, pos["id"]))
             self.db.conn.execute("UPDATE order_requests SET status='filled', filled_ts=?, avg_fill_price=? "
                                  "WHERE id=?", (ts, fill.price, oid))
             if pos.get("validation_status") == "forward_test":     # separate log, judged after >= 30 trades

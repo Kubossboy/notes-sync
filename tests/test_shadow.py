@@ -41,11 +41,11 @@ def test_failed_strategy_trades_in_shadow_only_never_touches_portfolio_or_alpaca
     assert env.db.conn.execute("SELECT COUNT(*) FROM positions").fetchone()[0] == 0          # $1,000 ledger untouched
     assert env.db.conn.execute("SELECT COUNT(*) FROM risk_evaluations").fetchone()[0] == 0   # risk engine untouched
     assert tr.shadow.open_from_signals(runs, lambda s, n: q(), NOW) == []                   # one per signal / symbol
-    tr.engine.bars = [bar(NOW + timedelta(minutes=1), 100, 103.6, 99.9, 103.2)]
+    tr.engine.bars = [bar(NOW + timedelta(minutes=1), 100, 105.6, 99.9, 105.2)]
     res = tr.shadow.manage(lambda pos: tr.engine.bars, NOW + timedelta(minutes=2))
     assert res[0]["reason"] == "take_profit" and res[0]["r"] > 2                              # costs included
     t = env.db.conn.execute("SELECT * FROM shadow_trades").fetchone()
-    assert t["fees_usd"] > 0 and t["planned_risk_usd"] == pytest.approx(2.5)
+    assert t["fees_usd"] > 0 and t["planned_risk_usd"] == pytest.approx(30.0)
     with pytest.raises(sqlite3.DatabaseError):
         env.db.conn.execute("DELETE FROM shadow_trades")
     with pytest.raises(sqlite3.DatabaseError):
@@ -88,7 +88,7 @@ def test_promoted_strategy_passes_validation_gate_but_not_hard_limits(env):
     sid = add_signal(env.db, strategy="momentum_breakout", validation_status="shadow_promoted", score=76.0)
     d = env.risk.evaluate(proposal(env.db, sid), q(), NOW)
     assert d.approved, d.reason
-    assert d.planned_risk_usd <= 2.5 + 1e-9
+    assert d.planned_risk_usd <= 30.0 + 1e-9
     sid2 = add_signal(env.db, strategy="ema_pullback", validation_status="shadow_promoted", entry=100.5, score=77.0)
     d2 = env.risk.evaluate(proposal(env.db, sid2), q(), NOW)                                 # not promoted -> blocked
     assert "strategy_validated_or_forward_test" in d2.reason

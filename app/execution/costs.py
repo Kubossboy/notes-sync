@@ -14,6 +14,7 @@ Assumptions (also written into every simulated fill):
 from __future__ import annotations
 
 import math
+from datetime import datetime
 from dataclasses import dataclass
 
 from app.config import Settings
@@ -30,15 +31,26 @@ class Fill:
 
 class CostModel:
     def __init__(self, settings: Settings):
+        self.s = settings
         self.ex = settings.execution
 
     def maker_entry(self, ac: AssetClass) -> bool:
         return ac == AssetClass.CRYPTO and getattr(self.ex, "crypto_entry_order", "market") == "limit"
 
-    def fee_bps(self, ac: AssetClass, maker: bool = False) -> float:
+    def fees_disabled(self, at: datetime | None = None) -> bool:
+        return self.s.fees_off(at)
+
+    def raw_fee_bps(self, ac: AssetClass, maker: bool = False) -> float:
+        """Configured fee bps, ignoring any temporary waiver."""
         if ac == AssetClass.CRYPTO:
             return self.ex.crypto_maker_fee_bps if maker else self.ex.crypto_fee_bps
         return self.ex.stock_fee_bps
+
+    def fee_bps(self, ac: AssetClass, maker: bool = False, *, at: datetime | None = None) -> float:
+        return 0.0 if self.fees_disabled(at) else self.raw_fee_bps(ac, maker)
+
+    def commission(self, *, at: datetime | None = None) -> float:
+        return 0.0 if self.fees_disabled(at) else self.ex.commission_per_trade_usd
 
     def maker_slip(self) -> float:
         return self.ex.slippage_bps_crypto_maker / 1e4
@@ -50,8 +62,19 @@ class CostModel:
         return (self.ex.assumed_half_spread_bps_crypto if ac == AssetClass.CRYPTO
                 else self.ex.assumed_half_spread_bps_stock) / 1e4
 
-    def fee(self, notional: float, ac: AssetClass, maker: bool = False) -> float:
-        return round(notional * self.fee_bps(ac, maker) / 1e4 + self.ex.commission_per_trade_usd, 8)
+    def gross_fee(self, notional: float, ac: AssetClass, maker: bool = False) -> float:
+        """Would-be fee (configured bps + commission), ignoring any temporary waiver."""
+        return round(notional * self.raw_fee_bps(ac, maker) / 1e4 + self.ex.commission_per_trade_usd, 8)
+
+    def fee(self, notional: float, ac: AssetClass, maker: bool = False, *, at: datetime | None = None) -> float:
+        return 0.0 if self.fees_disabled(at) else self.gross_fee(notional, ac, maker)
+
+    def fee_charge(self, notional: float, ac: AssetClass, maker: bool = False,
+                   *, at: datetime | None = None) -> tuple[float, float, bool]:
+        """Return (charged_fee, would-be fee, waived?). Slippage is not included."""
+        gross = self.gross_fee(notional, ac, maker)
+        waived = self.fees_disabled(at)
+        return (0.0 if waived else gross, gross, waived)
 
     def buy_fill(self, ac: AssetClass, last: float, bid: float | None = None, ask: float | None = None,
                  maker: bool | None = None, book=None, qty: float | None = None) -> Fill:

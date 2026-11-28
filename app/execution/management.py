@@ -91,7 +91,7 @@ def decide(pos: dict, bars15, price: float, news: dict, costs: CostModel, now: d
     if r_unit <= 0 or not price:
         return []
     qty = pos["quantity"]
-    fee_b = costs.fee_bps(ac) / 1e4
+    fee_b = costs.fee_bps(ac, at=now) / 1e4
     entry_cost = pos["entry_fee"] / qty
     r_now = (price - entry) / r_unit
     net_now = costs.sell_fill(ac, price).price * (1 - fee_b) - entry - entry_cost
