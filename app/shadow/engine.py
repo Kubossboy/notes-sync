@@ -76,7 +76,7 @@ class ShadowEngine:
             if q is None or not q.price:
                 continue
             ac = AssetClass(r["asset_class"])
-            fill = self.costs.buy_fill(ac, q.price, q.bid, q.ask)
+            fill = self.costs.buy_fill(ac, q.price, q.bid, q.ask, at=now)
             if fill.price <= r["stop_loss"]:
                 continue
             qty = self._risk_budget() / (fill.price - r["stop_loss"])
@@ -106,7 +106,7 @@ class ShadowEngine:
                     ac = AssetClass(cur["asset_class"])
                     adj = TradeManager(self.s, self.db).apply(
                         "shadow", cur, bars15_fn(cur["symbol"]), last, now,
-                        lambda p, why: self._close(p, self.costs.sell_fill(ac, last).price, why, now))
+                        lambda p, why: self._close(p, self.costs.sell_fill(ac, last, at=now).price, why, now))
                     res = next((a for a in adj if a["kind"] == "exit"), None)
                 if res:
                     out.append(res)
@@ -125,9 +125,9 @@ class ShadowEngine:
             if b.open_time < opened or (after is not None and b.open_time <= after):
                 continue
             if b.low <= pos["stop_loss"]:
-                return self._close(pos, self.costs.stop_fill(ac, pos["stop_loss"], b.open).price, "stop_loss", now)
+                return self._close(pos, self.costs.stop_fill(ac, pos["stop_loss"], b.open, at=now).price, "stop_loss", now)
             if b.high > pos["take_profit"]:
-                return self._close(pos, self.costs.target_fill(ac, pos["take_profit"], b.open).price, "take_profit", now)
+                return self._close(pos, self.costs.target_fill(ac, pos["take_profit"], b.open, at=now).price, "take_profit", now)
             if b.is_complete:
                 last_complete = b.open_time
         last = bars[-1].close if bars else None
@@ -140,7 +140,7 @@ class ShadowEngine:
         elif now - opened >= timedelta(hours=self.s.risk.crypto_max_hold_hours):
             reason = "max_hold_time"
         if reason and last:
-            return self._close(pos, self.costs.sell_fill(ac, last).price, reason, now)
+            return self._close(pos, self.costs.sell_fill(ac, last, at=now).price, reason, now)
         if last:
             self.db.conn.execute("UPDATE shadow_positions SET mark_price=?, last_managed_bar=COALESCE(?, last_managed_bar) "
                                  "WHERE id=? AND status='open'",

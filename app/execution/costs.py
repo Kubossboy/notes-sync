@@ -23,10 +23,12 @@ from app.data.models import AssetClass
 
 @dataclass(frozen=True)
 class Fill:
+    """D110: `gross_slippage_per_unit` is the would-be cost vs mid/ideal even when slippage is waived."""
     price: float
     reference: float
     slippage_per_unit: float
     assumption: str
+    gross_slippage_per_unit: float = 0.0
 
 
 class CostModel:
@@ -76,8 +78,29 @@ class CostModel:
         waived = self.fees_disabled(at)
         return (0.0 if waived else gross, gross, waived)
 
+    def quote_mid(self, last: float, bid: float | None = None, ask: float | None = None) -> float:
+        """Best mid when both sides exist; otherwise last."""
+        if bid and ask and bid > 0 and ask >= bid:
+            return (bid + ask) / 2.0
+        return last
+
+    def slippage_off(self, at: datetime | None = None) -> bool:
+        return self.s.slippage_off(at)
+
     def buy_fill(self, ac: AssetClass, last: float, bid: float | None = None, ask: float | None = None,
-                 maker: bool | None = None, book=None, qty: float | None = None) -> Fill:
+                 maker: bool | None = None, book=None, qty: float | None = None,
+                 *, at: datetime | None = None) -> Fill:
+        would = self._gross_buy_fill(ac, last, bid, ask, maker, book, qty)
+        mid = self.quote_mid(last, bid, ask)
+        gross = would.price - mid
+        if not self.slippage_off(at):
+            return Fill(would.price, would.reference, would.slippage_per_unit, would.assumption, gross)
+        return Fill(mid, mid, 0.0,
+                    f"test fill at mid/quote (slippage off; would be {would.price:.8g}, {would.assumption})",
+                    gross)
+
+    def _gross_buy_fill(self, ac: AssetClass, last: float, bid: float | None = None, ask: float | None = None,
+                        maker: bool | None = None, book=None, qty: float | None = None) -> Fill:
         if self.maker_entry(ac) if maker is None else maker:
             if bid and ask and ask >= bid > 0:
                 ref, how = bid, "bid"
@@ -96,7 +119,18 @@ class CostModel:
         return Fill(px, ref, px - ref, f"market buy at {how} + {self.slip(ac) * 1e4:.1f}bps slippage")
 
     def sell_fill(self, ac: AssetClass, last: float, bid: float | None = None, ask: float | None = None,
-                  book=None, qty: float | None = None) -> Fill:
+                  book=None, qty: float | None = None, *, at: datetime | None = None) -> Fill:
+        would = self._gross_sell_fill(ac, last, bid, ask, book, qty)
+        mid = self.quote_mid(last, bid, ask)
+        gross = mid - would.price
+        if not self.slippage_off(at):
+            return Fill(would.price, would.reference, would.slippage_per_unit, would.assumption, gross)
+        return Fill(mid, mid, 0.0,
+                    f"test fill at mid/quote (slippage off; would be {would.price:.8g}, {would.assumption})",
+                    gross)
+
+    def _gross_sell_fill(self, ac: AssetClass, last: float, bid: float | None = None, ask: float | None = None,
+                         book=None, qty: float | None = None) -> Fill:
         walked = self._walk(book, "sell", qty)
         if walked:
             return walked
@@ -107,7 +141,19 @@ class CostModel:
         px = ref * (1 - self.slip(ac))
         return Fill(px, ref, ref - px, f"market sell at {how} - {self.slip(ac) * 1e4:.1f}bps slippage")
 
-    def stop_fill(self, ac: AssetClass, stop: float, bar_open: float, book=None, qty: float | None = None) -> Fill:
+    def stop_fill(self, ac: AssetClass, stop: float, bar_open: float, book=None, qty: float | None = None,
+                  *, at: datetime | None = None) -> Fill:
+        would = self._gross_stop_fill(ac, stop, bar_open, book, qty)
+        trigger = min(stop, bar_open)
+        gross = trigger - would.price
+        if not self.slippage_off(at):
+            return Fill(would.price, would.reference, would.slippage_per_unit, would.assumption, gross)
+        why = ("test stop at trigger (slippage off; gapped through stop)"
+               if bar_open < stop else "test stop at trigger (slippage off)")
+        return Fill(trigger, trigger, 0.0, f"{why}; would be {would.price:.8g}", gross)
+
+    def _gross_stop_fill(self, ac: AssetClass, stop: float, bar_open: float, book=None,
+                         qty: float | None = None) -> Fill:
         ref = min(stop, bar_open)
         gap = " (gapped through stop: filled from bar open)" if bar_open < stop else ""
         # Use the book's impact *at this qty* as extra slippage below the trigger (the book
@@ -139,7 +185,16 @@ class CostModel:
         ref = book.best_bid
         return Fill(vwap, ref, ref - vwap, f"market sell walking Bybit book, {bps:.1f}bps vs mid")
 
-    def target_fill(self, ac: AssetClass, target: float, bar_open: float) -> Fill:
+    def target_fill(self, ac: AssetClass, target: float, bar_open: float, *, at: datetime | None = None) -> Fill:
+        would = self._gross_target_fill(ac, target, bar_open)
+        ideal = max(target, bar_open)
+        gross = ideal - would.price
+        if not self.slippage_off(at):
+            return Fill(would.price, would.reference, would.slippage_per_unit, would.assumption, gross)
+        return Fill(ideal, ideal, 0.0,
+                    f"test take-profit at limit (slippage off; would be {would.price:.8g})", gross)
+
+    def _gross_target_fill(self, ac: AssetClass, target: float, bar_open: float) -> Fill:
         px = max(target, bar_open)
         if self.maker_entry(ac):
             px2 = px * (1 - self.maker_slip())

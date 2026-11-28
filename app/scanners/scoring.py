@@ -85,11 +85,16 @@ def build_plan(setup: Setup, ctx: StrategyContext, settings: Settings) -> Plan:
         min_rr = settings.validation.forward_test_min_reward_risk
     else:
         min_rr = settings.risk.min_reward_risk
-    waived = settings.fees_off(ctx.now)
+    fee_off = settings.fees_off(ctx.now)
+    slip_off = settings.slippage_off(ctx.now)
     if rr_n < min_rr:
         bits = []
-        if waived:
+        if fee_off and slip_off:
+            bits.append("fees and slippage off for test")
+        elif fee_off:
             bits.append("fees off for test")
+        elif slip_off:
+            bits.append("slippage off for test")
         if capped:
             bits.append(f"target capped by resistance {capped:.4f}")
         extra = f" ({', '.join(bits)})" if bits else ""
@@ -111,15 +116,17 @@ def is_momentum(ctx: StrategyContext, settings: Settings) -> bool:
 def cost_bps_per_side(settings: Settings, ac: AssetClass, spread_bps: float | None = None,
                       at=None) -> float:
     """Round-trip cost bps used by the scanner's net R:R and vol-vs-cost gates.
-    D109: fee bps drop out when `at` falls inside the fee-off window; slippage / spread stay."""
+    D109/D110: fee bps drop out when fees are off at `at`; slippage and assumed half-spread
+    also drop out when slippage is off. Spread/depth safety rejects are separate."""
     ex = settings.execution
     if ac == AssetClass.CRYPTO:
         fee = 0.0 if settings.fees_off(at) else ex.crypto_fee_bps
-        base = fee + ex.slippage_bps_crypto
+        slip = 0.0 if settings.slippage_off(at) else ex.slippage_bps_crypto
     else:
         fee = 0.0 if settings.fees_off(at) else ex.stock_fee_bps
-        base = fee + ex.slippage_bps_stock
-    return base + (spread_bps / 2 if spread_bps else 0.0)
+        slip = 0.0 if settings.slippage_off(at) else ex.slippage_bps_stock
+    spread = 0.0 if settings.slippage_off(at) else (spread_bps / 2 if spread_bps else 0.0)
+    return fee + slip + spread
 
 
 def component_scores(ctx: StrategyContext, liquidity: dict, news_cfg=None) -> dict[str, float | None]:

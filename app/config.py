@@ -403,9 +403,10 @@ class AgentsSection(_Strict):
 
 
 class FeesSection(_Strict):
-    """D109: optional time-bounded paper fee waiver. Slippage / book-walk stay on. Auto-expires."""
+    """D109/D110: optional time-bounded paper fee (and optionally slippage) waiver. Auto-expires."""
     disabled_from: datetime | None = None
     disabled_until: datetime | None = None
+    disable_slippage: bool = False  # D110: same window also waives modeled slippage / spread / book-walk fill
 
     @field_validator("disabled_from", "disabled_until", mode="before")
     @classmethod
@@ -458,6 +459,9 @@ class Settings(_Strict):
 
     def fees_off(self, at: datetime | None = None) -> bool:
         return self.fees.active(at)
+
+    def slippage_off(self, at: datetime | None = None) -> bool:
+        return bool(self.fees.disable_slippage) and self.fees.active(at)
 
     def config_hash(self) -> str:
         blob = json.dumps(self.model_dump(mode="json"), sort_keys=True).encode()

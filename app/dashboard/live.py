@@ -254,42 +254,63 @@ _WD = ("po", "út", "st", "čt", "pá", "so", "ne")
 def fee_test_label(until: datetime) -> str:
     from zoneinfo import ZoneInfo
     local = until.astimezone(ZoneInfo("Europe/Prague"))
-    return f"Test bez poplatků do {_WD[local.weekday()]} {local.day}.{local.month} {local.strftime('%H:%M')}"
+    return (f"Test bez poplatků a skluzu do {_WD[local.weekday()]} {local.day}.{local.month} {local.strftime('%H:%M')}")
 
 
 def fee_test_view(settings: Settings, db, now: datetime) -> dict | None:
-    """Home-tab note for the D109 fee-off window. Hidden before/after the window."""
+    """Home-tab note for the D109/D110 fee+slippage-off window. Hidden before/after the window."""
     fees = settings.fees
     if not fees.disabled_until:
         return None
-    if not settings.fees_off(now):
+    if not (settings.fees_off(now) or settings.slippage_off(now)):
         return None
-    without = with_fees = 0.0
+    ideal = with_slip = with_both = 0.0
     n = 0
     cols = {r[1] for r in db.conn.execute("PRAGMA table_info(positions)")}
-    if "fees_waived" in cols:
-        for r in _rows(db, "SELECT status, quantity, entry_price, exit_price, mark_price, fees_usd, "
-                           "realized_pnl_usd, COALESCE(gross_fees_usd, fees_usd) AS gross, fees_waived "
-                           "FROM positions WHERE fees_waived=1"):
+    if "fees_waived" in cols or "slippage_waived" in cols:
+        has_gslip = "gross_slippage_usd" in cols
+        has_sw = "slippage_waived" in cols
+        sel = ("SELECT status, quantity, entry_price, exit_price, mark_price, fees_usd, "
+               "slippage_usd, realized_pnl_usd, COALESCE(gross_fees_usd, fees_usd) AS gross_fees, "
+               "fees_waived")
+        if has_gslip:
+            sel += ", COALESCE(gross_slippage_usd, slippage_usd, 0) AS gross_slip"
+        else:
+            sel += ", COALESCE(slippage_usd, 0) AS gross_slip"
+        if has_sw:
+            sel += ", slippage_waived"
+        where = " WHERE fees_waived=1" + (" OR slippage_waived=1" if has_sw else "")
+        for r in _rows(db, sel + " FROM positions" + where):
             qty = r["quantity"] or 0.0
             entry = r["entry_price"] or 0.0
+            fees_ch = r["fees_usd"] or 0.0
             if r["status"] == "closed":
-                actual = r["realized_pnl_usd"] if r["realized_pnl_usd"] is not None else 0.0
                 px = r["exit_price"] or entry
+                # Window fills are at mid, so price move is the ideal (no fees, no slippage).
+                # Charged fees (if any, e.g. an exit after the deadline) are added back.
+                actual = r["realized_pnl_usd"] if r["realized_pnl_usd"] is not None else ((px - entry) * qty - fees_ch)
             else:
                 px = r["mark_price"] or entry
-                actual = (px - entry) * qty - (r["fees_usd"] or 0.0)
-            gross = r["gross"] if r["gross"] is not None else (r["fees_usd"] or 0.0)
-            without += actual
-            with_fees += (px - entry) * qty - gross
+                actual = (px - entry) * qty - fees_ch
+            move = (px - entry) * qty
+            gross_fees = r["gross_fees"] if r["gross_fees"] is not None else fees_ch
+            gross_slip = r["gross_slip"] if r["gross_slip"] is not None else 0.0
+            # Ideal = mid-to-mid (price move). realized already subtracts only charged fees.
+            pnl_ideal = move
+            ideal += pnl_ideal
+            with_slip += pnl_ideal - gross_slip
+            with_both += pnl_ideal - gross_slip - gross_fees
             n += 1
     return {
         "active": True,
         "from": fees.disabled_from.isoformat() if fees.disabled_from else None,
         "until": fees.disabled_until.isoformat(),
         "label": fee_test_label(fees.disabled_until),
-        "pnl_without_fees": round(without, 2),
-        "pnl_with_fees": round(with_fees, 2),
+        "pnl_ideal": round(ideal, 2),
+        "pnl_with_slippage": round(with_slip, 2),
+        "pnl_with_slippage_and_fees": round(with_both, 2),
+        "pnl_without_fees": round(ideal, 2),          # alias kept for older snapshots
+        "pnl_with_fees": round(with_both, 2),
         "n_trades": n,
     }
 
@@ -403,7 +424,9 @@ def build_view(settings: Settings, db_path=None, now: datetime | None = None, li
                     "text": f"Checked {c['what']}: " + ", ".join(c["symbols"][:8])
                             + (f" and {len(c['symbols']) - 8} more" if len(c["symbols"]) > 8 else "")} for c in cycles]},
         {"key": "filter", "icon": "filter", "label": "Filter", "count": len(rejected_items),
-         "desc": "Ideas that look good are still checked for profit after fees, risk and trading volume. Weak ones are dropped.",
+         "desc": ("Ideas that look good are still checked for profit versus risk, spread and depth limits, and trading volume. Fees and slippage are off for this test. Weak ones are dropped."
+                  if settings.fees_off(now) and settings.slippage_off(now) else
+                  "Ideas that look good are still checked for profit after fees, risk and trading volume. Weak ones are dropped."),
          "latest": (f"Last dropped: {rejected_items[0]['symbol']}") if rejected_items else "Nothing dropped recently",
          "items": [{"ts": x["ts"], "tone": "bad", "text": f"{x['symbol']} ({x.get('strategy')}): {x['why']}"}
                    for x in rejected_items[:10]]},

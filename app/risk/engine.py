@@ -48,14 +48,15 @@ def size_position(costs: CostModel, settings: Settings, ac: AssetClass, fill_pri
     """Pure sizing function shared by the live risk engine and the backtester.
     Loss at the stop includes entry fee, stop slippage and exit fee; gain at target includes both fees.
     D106: `max_notional` (liquidity cap) may only SHRINK the size; leverage is unchanged.
-    D109: when fees are waived at `now`, fee terms drop out of R:R and sizing (slippage stays)."""
+    D109/D110: when fees and/or slippage are waived at `now`, those cost terms drop out of R:R and sizing."""
     r, ex = settings.risk, settings.execution
     mk = costs.maker_entry(ac)                       # D101: maker entry + maker TP, taker stop
     waived = costs.fees_disabled(now)
+    slip_off = costs.slippage_off(now)
     fee_b = costs.fee_bps(ac, at=now) / 1e4
     fee_m = costs.fee_bps(ac, maker=mk, at=now) / 1e4
-    stop_exit = stop * (1 - costs.slip(ac))
-    tgt_exit = target * (1 - costs.maker_slip()) if mk else target
+    stop_exit = stop if slip_off else stop * (1 - costs.slip(ac))
+    tgt_exit = target if slip_off else (target * (1 - costs.maker_slip()) if mk else target)
     per_unit_loss = (fill_price - stop_exit) + fill_price * fee_m + stop_exit * fee_b
     per_unit_gain = (tgt_exit - fill_price) - fill_price * fee_m - tgt_exit * fee_m
     budget = equity * (r.max_risk_per_trade_pct if risk_pct is None else risk_pct) / 100
@@ -275,7 +276,7 @@ class RiskEngine:
         d = RiskDecision(eid, False, checks=C)
         # ---- sizing (only meaningful with valid levels and a quote)
         if valid_levels and q_ok and p.stop < p.entry < p.target:
-            fill = self.costs.buy_fill(ac, q.price, q.bid, q.ask)
+            fill = self.costs.buy_fill(ac, q.price, q.bid, q.ask, at=now)
             add("price_not_below_stop", fill.price > p.stop, fill.price, p.stop)
             r_unit = p.entry - p.stop
             drift = (fill.price - p.entry) / r_unit
@@ -298,7 +299,8 @@ class RiskEngine:
                 round(remaining_day, 4))
             if L > 1:
                 liq = LV.liq_price(fill.price, L, self.ex.maintenance_margin_pct)
-                add("stop_before_liquidation", p.stop * (1 - self.costs.slip(ac)) > liq, p.stop, round(liq, 6),
+                stop_px = p.stop if self.costs.slippage_off(now) else p.stop * (1 - self.costs.slip(ac))
+                add("stop_before_liquidation", stop_px > liq, p.stop, round(liq, 6),
                     f"isolated {L:g}x, mmr {self.ex.maintenance_margin_pct}%")
                 add("cash_covers_margin_and_fees", notional / L + fees + comm <= st.cash + 1e-9,
                     round(notional / L + fees, 4), round(st.cash, 4), "max loss = margin + fees -> equity never < 0")
@@ -309,10 +311,17 @@ class RiskEngine:
                       if p.validation_status == "forward_test" and p.strategy in self.s.validation.forward_test_strategies
                       else self.r.min_reward_risk)
             until = self.s.fees.disabled_until
-            if z.fees_waived and until is not None:
+            slip_off = self.costs.slippage_off(now)
+            if z.fees_waived and slip_off and until is not None:
+                from zoneinfo import ZoneInfo
+                local = until.astimezone(ZoneInfo("Europe/Prague"))
+                rr_detail = f"fees and slippage off for test until {local.day}.{local.month} {local.strftime('%H:%M')}"
+            elif z.fees_waived and until is not None:
                 from zoneinfo import ZoneInfo
                 local = until.astimezone(ZoneInfo("Europe/Prague"))
                 rr_detail = f"spread and slippage (fees off until {local.day}.{local.month} {local.strftime('%H:%M')})"
+            elif slip_off:
+                rr_detail = "slippage off for test"
             else:
                 rr_detail = "after fees, spread and slippage"
             add("net_reward_risk", rr is not None and rr >= min_rr,
@@ -324,7 +333,7 @@ class RiskEngine:
                 add("order_vs_liquidity", notional <= cap + 1e-6, round(notional, 4), round(cap, 4),
                     cap_detail(liq_meta, note, z.uncapped_notional, notional, L))
             if (not self.costs.maker_entry(ac)) and getattr(q, "book", None) is not None and qty > 0:
-                walked = self.costs.buy_fill(ac, q.price, q.bid, q.ask, book=q.book, qty=qty)
+                walked = self.costs.buy_fill(ac, q.price, q.bid, q.ask, book=q.book, qty=qty, at=now)
                 if walked.price > 0:
                     fill = walked
             d = RiskDecision(eid, False, qty, round(notional, 6), round(planned, 6), round(budget, 6),

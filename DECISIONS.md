@@ -609,3 +609,38 @@ Rule: a strategy is enabled in a regime only if that cell is positive both IS an
   `Scanner.run`, default the clock at the start of a scan, and during the window the dashboard
   says "after slippage/spread (fees off for test)".
 
+## D110 — temporary paper slippage-off in the same window (2026-11-28)
+- **Request:** Kubiqq asked to turn slippage off too ("Vypni i skluz"), for the same test
+  window as D109, auto-expiring Sun 29.11 18:00 Europe/Prague.
+- **Window / flag:** same `fees.disabled_from` / `fees.disabled_until` as D109, plus
+  `fees.disable_slippage: true`. `settings.slippage_off(at)` is true only when the flag is
+  set and `at` is in `[from, until)`. A call that does not pass a timestamp keeps charging
+  (tests, backtests, and any forgotten clock stay realistic). The live scanner still defaults
+  a real clock at the start of `run()` (same bug class as the D109 follow-up) and
+  `PaperTrader.run_once` still forwards `now`.
+- **What is waived:** modeled taker/maker slippage, assumed half-spread in a fill when no
+  bid/ask is present, the D107 Bybit book-walk VWAP as a **fill price**, and the scanner /
+  Risk Engine net R:R cost terms (fee bps, slippage bps, and spread/2). During the window,
+  fills go at the mid (or last if only one side is quoted). A stop still fills at
+  `min(stop, bar open)` if the bar gaps through, but with no extra slip or book impact.
+  A take-profit still fills at `max(target, bar open)`, with no maker slip.
+- **What stays on (not cost terms):**
+  - D107 liquidity size caps: book-walk + 0.05% of 24h turnover (`order_cap` / `crypto_cap`).
+    These only shrink size; they do not change the fill price during the window.
+  - Scanner safety rejects in `liquidity_assessment`: crypto spread above
+    `crypto_max_spread_bps`, depth within 0.5% below `crypto_min_depth_usd_05`, missing
+    order book, and the stock min-price / min-volume cuts.
+- **Shadow accounting:** every waived fill stores `slippage_usd = 0` (charged) plus
+  `gross_slippage_usd` (would-be walk/slip vs mid) and `slippage_waived = 1`. Positions
+  keep the same pair of columns. Fees continue to use the D109 `gross_fee_usd` /
+  `fees_waived` columns.
+- **Dashboard:** Home note "Test bez poplatků a skluzu do ne 29.11 18:00" with three P&L
+  numbers for waived window trades: ideal (no fees, no slippage), with slippage, and with
+  slippage + fees. Hidden automatically after the deadline (export time and in the browser).
+  Filter wording during the window says the skip is "even with fees and slippage off for
+  this test", not "after fees" or "after slippage/spread".
+- **Reverse:** after 29.11 18:00 the switch is already inert. To end the test early, delete
+  or move `fees.disabled_until` (or set `disable_slippage: false`) in `config/default.yaml`.
+  Leave the new DB columns: they are harmless when costs are on.
+- **Tests:** `tests/test_d110.py` (and wording/label updates in `tests/test_d109.py`,
+  `tests/test_plain.py`).

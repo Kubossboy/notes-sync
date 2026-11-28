@@ -120,7 +120,7 @@ class PaperTrader:
                     if why:
                         r = self.sim.close_position(pos, self.sim.costs.sell_fill(
                             AssetClass.STOCK, q.price, q.bid, q.ask,
-                            book=getattr(q, "book", None), qty=pos["quantity"]), why, now)
+                            book=getattr(q, "book", None), qty=pos["quantity"], at=now), why, now)
                 if "reason" in r and self.mirror is not None:      # internal exit -> mirror it
                     r["alpaca"] = self.mirror.close(pos["id"], sym, pos["asset_class"])
                 elif (r.get("status") == "open" and self.s.execution.trade_management_enabled and r.get("mark")
@@ -236,7 +236,7 @@ class PaperTrader:
         res = self.sim.close_position(cur, self.sim.costs.sell_fill(ac, last, q.bid if q else None,
                                                                     q.ask if q else None,
                                                                     book=getattr(q, "book", None) if q else None,
-                                                                    qty=cur["quantity"]), reason, now)
+                                                                    qty=cur["quantity"], at=now), reason, now)
         if self.mirror is not None:
             res["_alpaca"] = self.mirror.close(pos["id"], pos["symbol"], pos["asset_class"])
         return res
@@ -441,7 +441,7 @@ class PaperTrader:
                 a15 = float(atr(df, 14).iloc[-1]) if len(df) >= 15 else None
             except Exception:
                 a15 = None
-            fill = self.sim.costs.buy_fill(p.asset_class, q.price, q.bid, q.ask).price
+            fill = self.sim.costs.buy_fill(p.asset_class, q.price, q.bid, q.ask, at=now).price
             if self.s.risk.exit_mode == "atr":           # D99: ATR distances from the fill, adaptive leverage
                 st_, tg_, L_ = LV.atr_levels(self.s, fill, p.entry, p.stop, p.target)
                 if st_ < fill < tg_:

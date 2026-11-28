@@ -94,7 +94,7 @@ def decide(pos: dict, bars15, price: float, news: dict, costs: CostModel, now: d
     fee_b = costs.fee_bps(ac, at=now) / 1e4
     entry_cost = pos["entry_fee"] / qty
     r_now = (price - entry) / r_unit
-    net_now = costs.sell_fill(ac, price).price * (1 - fee_b) - entry - entry_cost
+    net_now = costs.sell_fill(ac, price, at=now).price * (1 - fee_b) - entry - entry_cost
     df = to_frame(bars15 or [])
     out: list[Action] = []
     # ---- 3. early exits first
@@ -121,7 +121,7 @@ def decide(pos: dict, bars15, price: float, news: dict, costs: CostModel, now: d
     if r_now >= RULES.breakeven_r:
         be = entry + entry_cost
         for _ in range(4):               # exit at `be` (stop slippage + exit fee) must net >= entry + entry fee
-            net = costs.stop_fill(ac, be, be).price * (1 - fee_b)
+            net = costs.stop_fill(ac, be, be, at=now).price * (1 - fee_b)
             be += (entry + entry_cost) - net
         new_stop, why = max(new_stop, be), f"+{r_now:.2f} R >= {RULES.breakeven_r} R: breakeven + costs {be:.6g}"
         if r_now >= RULES.trail_start_r:

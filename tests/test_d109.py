@@ -40,7 +40,11 @@ def test_default_yaml_window_and_label():
     s = load_settings()
     assert s.fees.disabled_from == FROM
     assert s.fees.disabled_until == UNTIL
-    assert fee_test_label(s.fees.disabled_until) == "Test bez poplatků do ne 29.11 18:00"
+    assert fee_test_label(s.fees.disabled_until) == "Test bez poplatků a skluzu do ne 29.11 18:00"
+    assert s.fees.disable_slippage is True
+    assert s.slippage_off(None) is False
+    assert s.slippage_off(INSIDE) is True
+    assert s.slippage_off(UNTIL) is False
     assert s.fees_off(None) is False
     assert s.fees_off(BEFORE) is False
     assert s.fees_off(FROM) is True
@@ -81,8 +85,9 @@ def test_slippage_and_book_walk_stay_on_during_window(settings):
     assert cm.slip(C) == pytest.approx(s.execution.slippage_bps_crypto / 1e4)
 
 
-def test_scanner_cost_bps_drops_fee_keeps_slippage(settings):
-    s = _s(settings)
+def test_scanner_cost_bps_drops_fee_keeps_slippage_when_flag_off(settings):
+    """D109-only: if disable_slippage is false, fee bps drop and slippage/spread stay."""
+    s = _s(settings, fees={"disable_slippage": False})
     on = cost_bps_per_side(s, C)
     off = cost_bps_per_side(s, C, at=INSIDE)
     assert on == pytest.approx(s.execution.crypto_fee_bps + s.execution.slippage_bps_crypto)
@@ -171,14 +176,18 @@ def test_dashboard_note_during_window_hidden_after(settings, db):
         "opened_ts": INSIDE.isoformat(), "closed_ts": INSIDE.isoformat(), "symbol": "SOL-USD",
         "asset_class": "crypto", "strategy": "trend_continuation", "direction": "long",
         "quantity": 10, "entry_price": 100, "stop_loss": 94, "take_profit": 120,
-        "exit_price": 101, "fees_usd": 0, "slippage_usd": 0.1, "realized_pnl_usd": 10.0,
+        "exit_price": 101, "fees_usd": 0, "slippage_usd": 0, "realized_pnl_usd": 10.0,
         "unrealized_pnl_usd": 0, "status": "closed", "exit_reason": "manual",
-        "gross_fees_usd": 1.25, "fees_waived": 1})
+        "gross_fees_usd": 1.25, "fees_waived": 1,
+        "gross_slippage_usd": 0.40, "slippage_waived": 1})
     note = fee_test_view(s, db, INSIDE)
     assert note is not None and note["active"]
-    assert note["label"] == "Test bez poplatků do ne 29.11 18:00"
+    assert note["label"] == "Test bez poplatků a skluzu do ne 29.11 18:00"
+    assert note["pnl_ideal"] == pytest.approx(10.0)
+    assert note["pnl_with_slippage"] == pytest.approx(9.60)
+    assert note["pnl_with_slippage_and_fees"] == pytest.approx(8.35)
     assert note["pnl_without_fees"] == pytest.approx(10.0)
-    assert note["pnl_with_fees"] == pytest.approx(10.0 - 1.25)
+    assert note["pnl_with_fees"] == pytest.approx(8.35)
     assert note["n_trades"] == 1
     assert fee_test_view(s, db, UNTIL) is None
     view = build_view(s, s.db_path, now=INSIDE, live_prices=False)
@@ -202,7 +211,7 @@ def _rr_net(entry, stop, target, cost_bps):
 
 def test_sky_usd_rr_with_and_without_fees(settings):
     """Replay of the Sat 28.11 18:32 / 18:34 Prague SKY-USD ceiling-breakout rejects."""
-    s = _s(settings)
+    s = _s(settings, fees={"disable_slippage": False})
     entry, stop, target = 0.04927, 0.04846741521790635, 0.050305
     # 18:32, spread 10.153 bps (signal 377, rr_net 0.962 stored)
     bps_on = cost_bps_per_side(s, C, 10.153, at=UNTIL)
@@ -244,7 +253,7 @@ def test_scanner_run_without_now_still_drops_fee_bps(settings, db, monkeypatch):
     sc.run(C, ["BTC-USD"], "live")          # deliberately omit now=
     assert seen["now"] == SCAN_NOW
     assert s.fees_off(SCAN_NOW)
-    assert seen["bps"] == pytest.approx(3.0 + 10.153 / 2)
+    assert seen["bps"] == 0.0          # D110: same clock also drops slip/spread cost terms
     assert cost_bps_per_side(s, C, 10.153, at=None) == pytest.approx(5.5 + 3.0 + 10.153 / 2)
 
 

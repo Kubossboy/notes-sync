@@ -41,7 +41,7 @@ class PaperSimulator:
         if not self.safe.trading_allowed():
             raise RuntimeError("SAFE STATE active - no new simulated trades")
         ac = p.asset_class
-        fill = self.costs.buy_fill(ac, q.price, q.bid, q.ask, book=getattr(q, "book", None), qty=d.quantity)
+        fill = self.costs.buy_fill(ac, q.price, q.bid, q.ask, book=getattr(q, "book", None), qty=d.quantity, at=now)
         qty = d.quantity
         notional = qty * fill.price
         mk = self.costs.maker_entry(ac)
@@ -59,17 +59,20 @@ class PaperSimulator:
                     "planned_risk_usd": d.planned_risk_usd, "execution_mode": "paper", "provider": PROVIDER,
                     "status": "submitted", "purpose": "entry", "evaluation_id": d.evaluation_id,
                     "reference_price": fill.reference, "reason": f"{p.strategy} signal {p.signal_id}"})
+                slip_ch, slip_gr, slip_waived = fill.slippage_per_unit * qty, fill.gross_slippage_per_unit * qty, int(self.costs.slippage_off(now))
                 self.db.insert("simulated_fills", {
                     "ts": ts, "order_id": oid, "fill_price": fill.price, "quantity": qty, "fee_usd": fee,
-                    "slippage_usd": fill.slippage_per_unit * qty, "reference_price": fill.reference,
+                    "slippage_usd": slip_ch, "reference_price": fill.reference,
                     "assumptions": fill.assumption + f"; {fee_note}",
-                    "gross_fee_usd": gross, "fees_waived": int(waived)})
+                    "gross_fee_usd": gross, "fees_waived": int(waived),
+                    "gross_slippage_usd": slip_gr, "slippage_waived": slip_waived})
                 pid = self.db.insert("positions", {
                     "opened_ts": ts, "symbol": p.symbol, "asset_class": ac.value, "strategy": p.strategy,
                     "direction": "long", "quantity": qty, "entry_price": fill.price, "stop_loss": p.stop,
-                    "take_profit": p.target, "fees_usd": fee, "slippage_usd": fill.slippage_per_unit * qty,
+                    "take_profit": p.target, "fees_usd": fee, "slippage_usd": slip_ch,
                     "unrealized_pnl_usd": -fee, "status": "open", "entry_order_id": oid,
                     "gross_fees_usd": gross, "fees_waived": int(waived),
+                    "gross_slippage_usd": slip_gr, "slippage_waived": slip_waived,
                     "signal_id": p.signal_id, "planned_risk_usd": d.planned_risk_usd, "initial_stop": p.stop, "initial_target": p.target,
                     "leverage": p.leverage, "margin_usd": notional / p.leverage,
                     "liquidation_price": liq_price(fill.price, p.leverage, self.s.execution.maintenance_margin_pct),
@@ -115,26 +118,35 @@ class PaperSimulator:
                 "position_size_usd": qty * fill.price, "execution_mode": "paper", "provider": PROVIDER,
                 "status": "submitted", "purpose": "exit", "position_id": pos["id"],
                 "reference_price": fill.reference, "reason": reason})
+            slip_ch, slip_gr = fill.slippage_per_unit * qty, fill.gross_slippage_per_unit * qty
+            slip_waived = int(self.costs.slippage_off(now))
             self.db.insert("simulated_fills", {
                 "ts": ts, "order_id": oid, "fill_price": fill.price, "quantity": qty, "fee_usd": fee,
-                "slippage_usd": fill.slippage_per_unit * qty, "reference_price": fill.reference,
+                "slippage_usd": slip_ch, "reference_price": fill.reference,
                 "assumptions": fill.assumption + f"; {fee_note}",
-                "gross_fee_usd": gross, "fees_waived": int(waived)})
+                "gross_fee_usd": gross, "fees_waived": int(waived),
+                "gross_slippage_usd": slip_gr, "slippage_waived": slip_waived})
             fees = pos["fees_usd"] + fee
             keys = pos.keys() if hasattr(pos, "keys") else pos
             entry_gross = pos["gross_fees_usd"] if "gross_fees_usd" in keys and pos["gross_fees_usd"] is not None else pos["fees_usd"]
             gross_fees = entry_gross + gross
             prior_waived = int(pos["fees_waived"] or 0) if "fees_waived" in keys else 0
             waived_pos = prior_waived or int(waived)
+            entry_gslip = pos["gross_slippage_usd"] if "gross_slippage_usd" in keys and pos["gross_slippage_usd"] is not None else (pos["slippage_usd"] or 0.0)
+            gross_slip = entry_gslip + slip_gr
+            prior_sw = int(pos["slippage_waived"] or 0) if "slippage_waived" in keys else 0
+            slip_waived_pos = prior_sw or slip_waived
             pnl = (fill.price - pos["entry_price"]) * qty - fees
             r_mult = pnl / pos["planned_risk_usd"] if pos["planned_risk_usd"] else None
             self.db.conn.execute(
                 "UPDATE positions SET status='closed', closed_ts=?, exit_price=?, fees_usd=?, slippage_usd=?, "
                 "realized_pnl_usd=?, unrealized_pnl_usd=0, exit_reason=?, exit_order_id=?, r_multiple=?, "
-                "mark_price=?, mark_ts=?, trading_day_closed=?, gross_fees_usd=?, fees_waived=? WHERE id=?",
-                (ts, fill.price, fees, pos["slippage_usd"] + fill.slippage_per_unit * qty, round(pnl, 8), reason,
+                "mark_price=?, mark_ts=?, trading_day_closed=?, gross_fees_usd=?, fees_waived=?, "
+                "gross_slippage_usd=?, slippage_waived=? WHERE id=?",
+                (ts, fill.price, fees, pos["slippage_usd"] + slip_ch, round(pnl, 8), reason,
                  oid, None if r_mult is None else round(r_mult, 4), fill.price, ts,
-                 trading_day_of(now).isoformat(), gross_fees, waived_pos, pos["id"]))
+                 trading_day_of(now).isoformat(), gross_fees, waived_pos,
+                 gross_slip, slip_waived_pos, pos["id"]))
             self.db.conn.execute("UPDATE order_requests SET status='filled', filled_ts=?, avg_fill_price=? "
                                  "WHERE id=?", (ts, fill.price, oid))
             if pos.get("validation_status") == "forward_test":     # separate log, judged after >= 30 trades
@@ -173,9 +185,9 @@ class PaperSimulator:
                 return self.close_position(pos, Fill(bk, liq, 0.0, f"ISOLATED LIQUIDATION at {liq:.6g}: margin lost"),
                                            "liquidation", now)
             if b.low <= pos["stop_loss"]:
-                return self.close_position(pos, self.costs.stop_fill(ac, pos["stop_loss"], b.open, book=getattr(quote, "book", None) if quote else None, qty=pos["quantity"]), "stop_loss", now)
+                return self.close_position(pos, self.costs.stop_fill(ac, pos["stop_loss"], b.open, book=getattr(quote, "book", None) if quote else None, qty=pos["quantity"], at=now), "stop_loss", now)
             if b.high > pos["take_profit"]:
-                return self.close_position(pos, self.costs.target_fill(ac, pos["take_profit"], b.open),
+                return self.close_position(pos, self.costs.target_fill(ac, pos["take_profit"], b.open, at=now),
                                            "take_profit", now)
             if b.is_complete:
                 last_complete = b.open_time
@@ -194,7 +206,7 @@ class PaperSimulator:
             reason = "max_hold_time"
         if reason and last:
             f = self.costs.sell_fill(ac, last, quote.bid if quote else None, quote.ask if quote else None,
-                                     book=getattr(quote, "book", None) if quote else None, qty=pos["quantity"])
+                                     book=getattr(quote, "book", None) if quote else None, qty=pos["quantity"], at=now)
             return self.close_position(pos, f, reason, now)
         if last:
             unreal = (last - pos["entry_price"]) * pos["quantity"] - pos["fees_usd"]
@@ -213,7 +225,7 @@ class PaperSimulator:
             last = q.price if q else pos["mark_price"]
             note = "" if q else " (no live quote: last mark used)"
             f = self.costs.sell_fill(ac, last, q.bid if q else None, q.ask if q else None,
-                                     book=getattr(q, "book", None) if q else None, qty=pos["quantity"])
-            f = Fill(f.price, f.reference, f.slippage_per_unit, f.assumption + note)
+                                     book=getattr(q, "book", None) if q else None, qty=pos["quantity"], at=now)
+            f = Fill(f.price, f.reference, f.slippage_per_unit, f.assumption + note, f.gross_slippage_per_unit)
             out.append(self.close_position(pos, f, reason, now))
         return out

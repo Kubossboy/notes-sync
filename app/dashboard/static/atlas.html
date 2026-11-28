@@ -369,7 +369,8 @@ function render(d){
  (function(){const el=$("fee-note");if(!el)return;const f=d.fee_test;
   if(!f||!f.until||Date.now()>=new Date(f.until).getTime()){el.hidden=true;el.classList.remove("on");el.innerHTML="";return;}
   el.hidden=false;el.classList.add("on");
-  el.innerHTML=`<b>${esc(f.label)}</b><span class="k">Bez poplatků ${sg(f.pnl_without_fees)}${usd(f.pnl_without_fees)} · s poplatky ${sg(f.pnl_with_fees)}${usd(f.pnl_with_fees)}</span>`;
+  const ideal=f.pnl_ideal??f.pnl_without_fees, slip=f.pnl_with_slippage, both=f.pnl_with_slippage_and_fees??f.pnl_with_fees;
+  el.innerHTML=`<b>${esc(f.label)}</b><span class="k">Bez poplatků a skluzu ${sg(ideal)}${usd(ideal)} · se skluzem ${sg(slip)}${usd(slip)} · se skluzem i poplatky ${sg(both)}${usd(both)}</span>`;
  })();
  $("pipe").innerHTML=d.pipeline.map(x=>`<details class="step" data-k="p-${x.key}"><summary><div class="ic"><svg viewBox="0 0 24 24">${ICONS[x.icon]||""}</svg></div>
   <div class="t"><div class="l">${esc(x.label)}</div><div class="x">${esc(x.latest)}</div></div><div class="cnt">${x.count}</div></summary>

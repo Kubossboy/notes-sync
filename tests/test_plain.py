@@ -12,6 +12,9 @@ def test_examples():
     assert explain("net reward/risk 1.01 < 1.2 (fees off for test, target capped by resistance 0.0503)") == (
         "Skipped: after slippage/spread (fees off for test), the profit would be only 1.01x the risk (needs 1.2x). "
         "Price is near a ceiling at 0.0503, so there is little room to rise.")
+    assert explain("net reward/risk 1.01 < 1.2 (fees and slippage off for test, target capped by resistance 0.0503)") == (
+        "Skipped: even with fees and slippage off for this test, the profit would be only 1.01x the risk (needs 1.2x). "
+        "Price is near a ceiling at 0.0503, so there is little room to rise.")
     assert "after fees, the profit would be only 1.01x" in explain("net reward/risk 1.01 < 1.2")
     assert explain("price 2.87 < 5.0") == "Stock is too cheap (under $5)."
     assert explain("avg $vol/bar 1,300,000 < 2,000,000").startswith("Too little trading volume")

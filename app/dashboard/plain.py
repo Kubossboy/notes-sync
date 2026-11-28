@@ -41,20 +41,32 @@ def _span(bars: int, tf: str) -> str:
 
 def _rr(m, ctx, capped: bool) -> str:
     v, need = _num(m[1]), _f(m[2], 1)
-    waived = "fees off" in getattr(m, "string", "")
+    raw = getattr(m, "string", "")
+    both = "fees and slippage off" in raw
+    fees_only = ("fees off" in raw) and not both
     if v <= 0:
-        s = ("Skipped: slippage and spread would eat the whole profit."
-             if waived else "Skipped: fees would eat the whole profit.")
+        if both:
+            s = "Skipped: even with fees and slippage off for this test, there is no profit at these levels."
+        elif fees_only:
+            s = "Skipped: slippage and spread would eat the whole profit."
+        else:
+            s = "Skipped: fees would eat the whole profit."
     else:
         t = int(v * 100) / 100                     # truncate so 1.196 never reads as "1.2 (needs 1.2)"
         if t >= _num(m[2]):                        # rounded text: 1.196 is logged as "1.20 < 1.2"
-            if waived:
+            if both:
+                s = (f"Skipped: even with fees and slippage off for this test, the profit is just under "
+                     f"the {need}x-the-risk minimum (a very close call).")
+            elif fees_only:
                 s = (f"Skipped: after slippage/spread (fees off for test), the profit is just under "
                      f"the {need}x-the-risk minimum (a very close call).")
             else:
                 s = f"Skipped: after fees, the profit is just under the {need}x-the-risk minimum (a very close call)."
         else:
-            if waived:
+            if both:
+                s = (f"Skipped: even with fees and slippage off for this test, the profit would be only "
+                     f"{t:.2f}x the risk (needs {need}x).")
+            elif fees_only:
                 s = (f"Skipped: after slippage/spread (fees off for test), the profit would be only "
                      f"{t:.2f}x the risk (needs {need}x).")
             else:
@@ -81,9 +93,13 @@ EXIT = {"take_profit": "Hit take-profit", "stop_loss": "Hit stop-loss", "time_ex
 _REG = {"bull": "rising", "bear": "falling", "sideways": "sideways"}
 
 RULES: list[tuple[str, object]] = [
+    (rf"net reward/risk {N} < {N} \(fees and slippage off for test, target capped by resistance {N}\)", lambda m, c: _rr(m, c, True)),
     (rf"net reward/risk {N} < {N} \(fees off for test, target capped by resistance {N}\)", lambda m, c: _rr(m, c, True)),
+    (rf"net reward/risk {N} < {N} \(slippage off for test, target capped by resistance {N}\)", lambda m, c: _rr(m, c, True)),
     (rf"net reward/risk {N} < {N} \(target capped by resistance {N}\)", lambda m, c: _rr(m, c, True)),
+    (rf"net reward/risk {N} < {N} \(fees and slippage off for test\)", lambda m, c: _rr(m, c, False)),
     (rf"net reward/risk {N} < {N} \(fees off for test\)", lambda m, c: _rr(m, c, False)),
+    (rf"net reward/risk {N} < {N} \(slippage off for test\)", lambda m, c: _rr(m, c, False)),
     (rf"net reward/risk {N} < {N}", lambda m, c: _rr(m, c, False)),
     (r"swing_entry_window.*", lambda m, c: "Overnight dip-buy only enters in the last 15 minutes before the close."),
     (r"swing: max overnight positions", lambda m, c: "Already holding the maximum number of overnight trades."),
