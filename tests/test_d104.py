@@ -102,7 +102,7 @@ def test_paused_strategy_is_rejected_and_reduced_size_shrinks_risk(settings, db)
     t = PaperTrader(s, db, SafeState(db), engine=None)
     t.quote = lambda sym, now: q()
     db.set_state(scorecard.KEY, {"strategies": {"momentum_breakout": {"state": "paused", "why": "6 losses in a row"}}})
-    sid = add_signal(db)
+    sid = add_signal(db, stop=92.0, target=120.0)
     row = db.conn.execute("SELECT s.*, sc.total_score FROM signals s JOIN signal_scores sc ON sc.signal_id=s.id "
                           "WHERE s.id=?", (sid,)).fetchone()
     r = t.execute_signal(row, T)

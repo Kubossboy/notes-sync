@@ -95,7 +95,7 @@ def test_forward_test_trade_logged_separately_and_mirrored_to_paper(env):
     st = forward_test_stats(env.db, "news_momentum")
     assert st["closed_trades"] == 1 and st["open_trades"] == 0 and st["net_pnl_usd"] < 0
     row = env.db.conn.execute("SELECT * FROM forward_test_trades").fetchone()
-    assert row["exit_reason"] == "stop_loss" and row["planned_risk_usd"] <= 2.5
+    assert row["exit_reason"] == "stop_loss" and row["planned_risk_usd"] <= 30.0
     with pytest.raises(sqlite3.DatabaseError):
         env.db.conn.execute("DELETE FROM forward_test_trades")
 
@@ -133,8 +133,8 @@ def test_validated_trade_not_in_forward_log(env):
 
 def test_m5_risk_limits_unchanged(settings):
     r, eq = settings.risk, settings.portfolio.starting_equity_usd
-    assert eq * r.max_risk_per_trade_pct / 100 == pytest.approx(2.5)
-    assert eq * r.max_daily_loss_pct / 100 == pytest.approx(10)
+    assert eq * r.max_risk_per_trade_pct / 100 == pytest.approx(30.0)
+    assert eq * r.max_daily_loss_pct / 100 == pytest.approx(90.0)
     assert r.max_open_positions == 2 and r.min_reward_risk == 2.0
     assert settings.execution.leverage_enabled is False
     assert settings.execution.alpaca_paper_orders_enabled is True     # D85: PAPER mirror, approved

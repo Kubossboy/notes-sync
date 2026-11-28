@@ -532,3 +532,40 @@ Rule: a strategy is enabled in a regime only if that cell is positive both IS an
   note set) and is **still rejected on net R:R 0.789 < 1.0** — liquidity now passes. SOL-USD #77 trend_continuation
   and #79 orderbook_imbalance: **approved** at $1,673.43 / $1,708.07 notional (22.791958 / 23.263711 SOL, 100x
   unchanged, planned risk $7.36 / $7.51, net R:R 1.253, note "Size reduced to fit market liquidity").
+
+## D107 — Bybit book-walk liquidity cap (2026-11-28)
+- **Replaces** the crypto cap of 1% of a single 5m/15m bar's dollar volume (one venue). That rail treated a $70k
+  SOL/ETH order as 18–42% of *one bar* and shrank it to ~$1.7k / ~$7 risk, which is not how Bybit linear perps
+  trade (majors turn over hundreds of millions to billions a day).
+- **New cap (crypto):** at decision time, fetch the Bybit USDT-perp order book (public `/v5/market/orderbook`,
+  no keys, never a trading endpoint) and take the largest notional whose VWAP stays within **5 bps of mid for
+  BTC/ETH/SOL** and **10 bps for other alts**, walking the book. Also cap at **0.05% of 24h turnover**
+  (`/v5/market/tickers`). The cap is `min(book_walk, turnover)`. Leverage is not changed.
+- **D106 kept:** if the sized order exceeds the cap, shrink qty/notional to the cap (floored to the lot step)
+  and re-run the other rails (net R:R, min notional, risk %, cash/margin, stop-before-liquidation). Dashboard
+  sentence remains **"Size reduced to fit market liquidity"**.
+- **Fallback:** stocks, and crypto when the Bybit book/ticker is unavailable, still use 1% of average bar dollar
+  volume. Bybit quotes are **not** mixed into the spot price consensus (perp/spot basis).
+- **Paper fills:** market entries/exits charge the walk VWAP when a book is on the quote; post-only limit entries
+  stay at the bid (D101). Stop-market fills keep the bar-trigger price and add the book's touch-to-VWAP impact
+  so P&L is not optimistic vs a stale book.
+- **Unchanged:** min R:R, min score, stop-before-liquidation, leverage, the 50% notional cap.
+- **Live caps (Sat 28 Nov 2026, Europe/Prague, Bybit linear 15m/24h + 200-level book):** the new cap was the 0.05%
+  turnover rail on every name checked (book walk allowed more). BTC $1.60M (old 15m 1% $306k), ETH $505k (old $117k),
+  SOL $127k (old $28k; the Fri 27 production cap on spot bars was only $1.67k–$1.71k), XRP $67k, SUI $16k, LINK $8.7k,
+  BNB $7.1k, AVAX $5.4k.
+- **Fri 27 SOL replay** (signals #77, #79, recorded fills/levels, $1,394.80 equity, 100x, then-live R:R 1.0 / score 40,
+  live Sat book/turnover as the liquidity proxy): both **approved** at **$9,515.84 notional**, **$41.84 planned risk
+  (3%)**, qty 129.604687, net R:R 1.253, 100x unchanged, no downsize (new cap ~$127k). Under D106 they would have been
+  approved only at the $1.67k–$1.71k bar cap with ~$7 risk.
+
+## D108 — 3% risk per trade (2026-11-28)
+- **Per-trade risk** is **3% of equity** for unlevered and 100x paper alike (`max_risk_per_trade_pct: 3`,
+  `lev_max_risk_per_trade_pct: 3`, so `min(3% × L, 3%) = 3%`). This replaces the D94 scaled budget
+  (0.25% × 100 = 25%). After D106's liquidity shrink the effective risk on the Fri SOL candidates was ~0.5%
+  of equity (~$7); 3% is the intended size, not a loosening of R:R / score / liquidation rails.
+- **Daily loss stop 9%** (`max_daily_loss_pct` and `lev_max_daily_loss_pct`), **max 2 open positions** (concurrent heat 3% × 2 = 6%). A 3% trade is no longer blocked by a 1% daily cap.
+- **RSI(2) overnight (D103):** still unlevered, still `swing.max_positions: 2`, still uses the **50% of equity
+  notional** cap (`max_position_pct_equity`) as the gap-worst-case limit. It *may* take the 3% risk budget
+  when the 2×ATR stop is tight enough that 3% / stop-distance ≤ 50% notional; when the stop is wider, size
+  stays capped at 50% notional and planned risk comes in below 3%. Overnight never uses leverage.

@@ -27,6 +27,9 @@ FORBIDDEN_LIVE_ENDPOINTS = (
     "api.coinbase.com/api/v3/brokerage/orders",
     "api.binance.com/api/v3/order",
     "api.kraken.com/0/private",
+    "api.bybit.com/v5/order",      # Bybit trading (market-data /v5/market/* is allowed)
+    "api.bybit.com/v5/position",
+    "api.bybit.com/v5/account",
 )
 
 
@@ -73,7 +76,13 @@ class ExecutionSection(_Strict):
     min_notional_usd: float = Field(5.0, gt=0)
     assumed_half_spread_bps_stock: float = Field(2.0, ge=0)   # used when no bid/ask is available
     assumed_half_spread_bps_crypto: float = Field(2.0, ge=0)
-    max_order_pct_bar_dollar_volume: float = Field(1.0, gt=0, le=100)
+    max_order_pct_bar_dollar_volume: float = Field(1.0, gt=0, le=100)  # D106 fallback / stocks
+    # D107: Bybit linear-perp book walk + 24h turnover (crypto). Does not apply to stocks.
+    max_slippage_bps_majors: float = Field(5.0, gt=0, le=50)
+    max_slippage_bps_alts: float = Field(10.0, gt=0, le=50)
+    liquidity_majors: list[str] = ["BTC-USD", "ETH-USD", "SOL-USD"]
+    max_order_pct_24h_turnover: float = Field(0.05, gt=0, le=1.0)   # 0.05 % of 24h USDT turnover
+    bybit_book_depth: int = Field(200, ge=25, le=500)
     manage_timeframe: Literal["1m", "5m"] = "1m"
     max_quote_age_seconds: float = Field(90, gt=0)
     # Alpaca PAPER order mirroring (paper-api.alpaca.markets only). OFF by default; the
@@ -90,9 +99,9 @@ class PortfolioSection(_Strict):
 
 
 class RiskSection(_Strict):
-    max_risk_per_trade_pct: float = Field(0.25, gt=0, le=1.0)
-    max_daily_loss_pct: float = Field(1.0, gt=0, le=5.0)
-    max_open_positions: int = Field(2, ge=1, le=10)
+    max_risk_per_trade_pct: float = Field(3.0, gt=0, le=10.0)       # D108: 3 % of equity (was 0.25)
+    max_daily_loss_pct: float = Field(9.0, gt=0, le=20.0)           # D108: 9 % daily stop (was 1)
+    max_open_positions: int = Field(2, ge=1, le=10)                 # D108: 3 % x 2 = 6 % concurrent heat
     min_reward_risk: float = Field(2.0, ge=1.0)
     require_stop_loss: Literal[True] = True
     require_take_profit: Literal[True] = True
@@ -108,8 +117,8 @@ class RiskSection(_Strict):
     stock_overnight_holding: Literal[False] = False       # day trading: flat at the close
     crypto_max_hold_hours: float = Field(24, gt=0)
     # D94 caps for leveraged paper trading (base limit x leverage, capped)
-    lev_max_risk_per_trade_pct: float = Field(25.0, gt=0, le=25.0)    # 0.25 % x 100 = 25 % ($250 on $1,000)
-    lev_max_daily_loss_pct: float = Field(50.0, gt=0, le=50.0)        # 1 % x 100 = 100 % -> capped at 50 %
+    lev_max_risk_per_trade_pct: float = Field(3.0, gt=0, le=25.0)     # D108: 3 % of equity, also at 100x (was 25)
+    lev_max_daily_loss_pct: float = Field(9.0, gt=0, le=50.0)         # D108: 9 % daily at 100x (was 50)
     lev_max_drawdown_pct: float = Field(50.0, gt=0, le=50.0)          # no new trades below 50 % of start equity
     lev_min_reward_risk: float = Field(1.2, ge=1.0)                   # default 1.2; D97 paper-scalp overlay may set 1.0
     lev_tp_atr: float = Field(1.25, gt=0, le=1.5)                     # TP <= fill + 1.25 x ATR14(15m)

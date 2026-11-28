@@ -44,6 +44,71 @@ class BookSnapshot:
         b, a = self.depth_usd(pct)
         return (b - a) / (b + a) if (b + a) > 0 else 0.0
 
+    def walk(self, side: str, qty: float | None = None,
+             notional: float | None = None) -> tuple[float, float, float]:
+        """Walk asks (buy) or bids (sell). Returns (vwap, filled_qty, filled_notional)."""
+        levels = self.asks if side == "buy" else self.bids
+        need_q = float(qty or 0.0)
+        need_n = float(notional or 0.0)
+        if need_q <= 0 and need_n <= 0:
+            return 0.0, 0.0, 0.0
+        filled_q = filled_n = 0.0
+        for price, size in levels:
+            if size <= 0 or price <= 0:
+                continue
+            take = min(size, need_q - filled_q) if qty is not None else min(size, (need_n - filled_n) / price)
+            if take <= 0:
+                break
+            filled_q += take
+            filled_n += take * price
+            if (qty is not None and filled_q >= need_q - 1e-15) or (
+                    notional is not None and filled_n >= need_n - 1e-12):
+                break
+        if filled_q <= 0:
+            return 0.0, 0.0, 0.0
+        return filled_n / filled_q, filled_q, filled_n
+
+    def impact_bps(self, side: str, qty: float) -> float | None:
+        """Slippage of a market order vs mid, in bps. None if the book cannot fill `qty`."""
+        if qty <= 0 or self.mid <= 0:
+            return 0.0
+        vwap, filled, _ = self.walk(side, qty=qty)
+        if filled < qty * 0.999:
+            return None
+        return ((vwap - self.mid) if side == "buy" else (self.mid - vwap)) / self.mid * 1e4
+
+    def max_notional_within_slip(self, side: str, max_bps: float) -> float:
+        """Largest notional whose VWAP stays within `max_bps` of mid."""
+        mid = self.mid
+        if mid <= 0 or max_bps < 0:
+            return 0.0
+        target = mid * (1 + max_bps / 1e4) if side == "buy" else mid * (1 - max_bps / 1e4)
+        levels = self.asks if side == "buy" else self.bids
+        cum_q = cum_n = last_ok = 0.0
+        for price, size in levels:
+            if size <= 0 or price <= 0:
+                continue
+            if side == "buy":
+                inside = price <= target + 1e-15
+            else:
+                inside = price >= target - 1e-15
+            if inside:
+                cum_n += price * size
+                cum_q += size
+                last_ok = cum_n
+                continue
+            denom = (price - target) if side == "buy" else (target - price)
+            if denom <= 1e-18:
+                cum_n += price * size
+                cum_q += size
+                last_ok = cum_n
+                continue
+            q = ((target * cum_q - cum_n) if side == "buy" else (cum_n - target * cum_q)) / denom
+            if q > 0:
+                last_ok = cum_n + price * min(q, size)
+            break
+        return last_ok
+
 
 def validate_book(b: BookSnapshot) -> None:
     if not b.bids or not b.asks:

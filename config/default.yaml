@@ -32,7 +32,13 @@ execution:
   min_notional_usd: 5.0
   assumed_half_spread_bps_stock: 2.0
   assumed_half_spread_bps_crypto: 2.0
-  max_order_pct_bar_dollar_volume: 1.0
+  max_order_pct_bar_dollar_volume: 1.0   # stocks + fallback if Bybit book is unavailable
+  # D107: Bybit USDT-perp depth (walk the book) + 24h turnover sanity cap
+  max_slippage_bps_majors: 5.0
+  max_slippage_bps_alts: 10.0
+  liquidity_majors: ["BTC-USD", "ETH-USD", "SOL-USD"]
+  max_order_pct_24h_turnover: 0.05       # 0.05% of 24h turnover
+  bybit_book_depth: 200
   manage_timeframe: "1m"
   max_quote_age_seconds: 90
   alpaca_paper_orders_enabled: true    # Alpaca PAPER mirror (paper-api only), approved by Kubiqq 2026-11-24 (DECISIONS D85)
@@ -42,9 +48,9 @@ portfolio:
   base_currency: "USD"
 
 risk:
-  max_risk_per_trade_pct: 0.25   # % of current equity -> $2.50 at $1,000
-  max_daily_loss_pct: 1.0        # % of starting daily equity -> $10 at $1,000
-  max_open_positions: 2
+  max_risk_per_trade_pct: 3.0    # D108: % of current equity -> $30 at $1,000 (was 0.25)
+  max_daily_loss_pct: 9.0        # D108: % of starting daily equity -> $90 at $1,000 (was 1)
+  max_open_positions: 2          # D108: concurrent heat 3% x 2 = 6%
   min_reward_risk: 2.0
   require_stop_loss: true
   require_take_profit: true
@@ -59,6 +65,8 @@ risk:
   stock_flatten_minutes_before_close: 5
   stock_overnight_holding: false
   crypto_max_hold_hours: 24
+  lev_max_risk_per_trade_pct: 3.0   # D108: do not scale 3% x leverage (was 25)
+  lev_max_daily_loss_pct: 9.0
 
 scoring:
   min_score_to_trade: 70

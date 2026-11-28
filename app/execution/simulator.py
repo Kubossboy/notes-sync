@@ -41,7 +41,7 @@ class PaperSimulator:
         if not self.safe.trading_allowed():
             raise RuntimeError("SAFE STATE active - no new simulated trades")
         ac = p.asset_class
-        fill = self.costs.buy_fill(ac, q.price, q.bid, q.ask)
+        fill = self.costs.buy_fill(ac, q.price, q.bid, q.ask, book=getattr(q, "book", None), qty=d.quantity)
         qty = d.quantity
         notional = qty * fill.price
         mk = self.costs.maker_entry(ac)
@@ -161,7 +161,7 @@ class PaperSimulator:
                 return self.close_position(pos, Fill(bk, liq, 0.0, f"ISOLATED LIQUIDATION at {liq:.6g}: margin lost"),
                                            "liquidation", now)
             if b.low <= pos["stop_loss"]:
-                return self.close_position(pos, self.costs.stop_fill(ac, pos["stop_loss"], b.open), "stop_loss", now)
+                return self.close_position(pos, self.costs.stop_fill(ac, pos["stop_loss"], b.open, book=getattr(quote, "book", None) if quote else None, qty=pos["quantity"]), "stop_loss", now)
             if b.high > pos["take_profit"]:
                 return self.close_position(pos, self.costs.target_fill(ac, pos["take_profit"], b.open),
                                            "take_profit", now)
@@ -181,7 +181,8 @@ class PaperSimulator:
         elif now - opened >= timedelta(hours=self.s.risk.crypto_max_hold_hours):
             reason = "max_hold_time"
         if reason and last:
-            f = self.costs.sell_fill(ac, last, quote.bid if quote else None, quote.ask if quote else None)
+            f = self.costs.sell_fill(ac, last, quote.bid if quote else None, quote.ask if quote else None,
+                                     book=getattr(quote, "book", None) if quote else None, qty=pos["quantity"])
             return self.close_position(pos, f, reason, now)
         if last:
             unreal = (last - pos["entry_price"]) * pos["quantity"] - pos["fees_usd"]
@@ -199,7 +200,8 @@ class PaperSimulator:
             q = marks.get(pos["symbol"])
             last = q.price if q else pos["mark_price"]
             note = "" if q else " (no live quote: last mark used)"
-            f = self.costs.sell_fill(ac, last, q.bid if q else None, q.ask if q else None)
+            f = self.costs.sell_fill(ac, last, q.bid if q else None, q.ask if q else None,
+                                     book=getattr(q, "book", None) if q else None, qty=pos["quantity"])
             f = Fill(f.price, f.reference, f.slippage_per_unit, f.assumption + note)
             out.append(self.close_position(pos, f, reason, now))
         return out

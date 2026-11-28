@@ -37,6 +37,8 @@ class PaperTrader:
         self.shadow = ShadowEngine(settings, db)
         self.tm = TradeManager(settings, db, self.mirror)
         self._b15: dict = {}
+        self._liq: dict = {}
+        self._bybit = None
 
     # ------------------------------------------------------------------ market access
     def quote(self, symbol: str, now: datetime) -> MarketQuote | None:
@@ -58,7 +60,33 @@ class PaperTrader:
         except Exception:
             pass
         price = best.price if best else cc.consensus
-        return MarketQuote(price, best.bid if best else None, best.ask if best else None, ts, cc.verdict, adv)
+        book = turnover = None
+        if asset_class_of(symbol) == AssetClass.CRYPTO:
+            book, turnover = self._bybit_liq(symbol, now)
+        return MarketQuote(price, best.bid if best else None, best.ask if best else None, ts, cc.verdict, adv,
+                           book=book, turnover_24h=turnover)
+
+
+    def _bybit_liq(self, symbol: str, now: datetime):
+        """Fresh Bybit linear-perp book + 24h turnover (cached a few seconds). Failures fall back to bar cap."""
+        hit = self._liq.get(symbol)
+        if hit and (now - hit[0]).total_seconds() < 15:
+            return hit[1], hit[2]
+        try:
+            if self._bybit is None:
+                from app.data.providers.bybit import BybitPublic
+                sess = next((getattr(p, "session", None) for p in self.engine.providers.values()
+                             if getattr(p, "session", None) is not None), None)
+                self._bybit = BybitPublic(session=sess, timeout=self.s.http.timeout_seconds)
+            depth = self.s.execution.bybit_book_depth
+            book = self._bybit.fetch_book(symbol, depth)
+            turnover = self._bybit.fetch_turnover_24h(symbol)
+            self._liq[symbol] = (now, book, turnover)
+            return book, turnover
+        except Exception as e:
+            log.warning("bybit liquidity %s: %s", symbol, e)
+            self._liq[symbol] = (now, None, None)
+            return None, None
 
     # ------------------------------------------------------------------ cycle parts
     def manage(self, now: datetime) -> list[dict]:
@@ -91,7 +119,8 @@ class PaperTrader:
                     why = self._swing_exit(pos, q, now)
                     if why:
                         r = self.sim.close_position(pos, self.sim.costs.sell_fill(
-                            AssetClass.STOCK, q.price, q.bid, q.ask), why, now)
+                            AssetClass.STOCK, q.price, q.bid, q.ask,
+                            book=getattr(q, "book", None), qty=pos["quantity"]), why, now)
                 if "reason" in r and self.mirror is not None:      # internal exit -> mirror it
                     r["alpaca"] = self.mirror.close(pos["id"], sym, pos["asset_class"])
                 elif (r.get("status") == "open" and self.s.execution.trade_management_enabled and r.get("mark")
@@ -205,7 +234,9 @@ class PaperTrader:
         cur = dict(self.db.conn.execute("SELECT * FROM positions WHERE id=?", (pos["id"],)).fetchone())
         last = q.price if q else cur["mark_price"]
         res = self.sim.close_position(cur, self.sim.costs.sell_fill(ac, last, q.bid if q else None,
-                                                                    q.ask if q else None), reason, now)
+                                                                    q.ask if q else None,
+                                                                    book=getattr(q, "book", None) if q else None,
+                                                                    qty=cur["quantity"]), reason, now)
         if self.mirror is not None:
             res["_alpaca"] = self.mirror.close(pos["id"], pos["symbol"], pos["asset_class"])
         return res

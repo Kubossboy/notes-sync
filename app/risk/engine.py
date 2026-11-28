@@ -110,6 +110,8 @@ class MarketQuote:
     ts: datetime | None
     verdict: str                      # cross-check verdict
     avg_bar_dollar_volume: float | None = None
+    book: object | None = None        # D107: Bybit BookSnapshot at decision time (crypto)
+    turnover_24h: float | None = None
 
 
 @dataclass
@@ -273,8 +275,8 @@ class RiskEngine:
             fee_b = self.costs.fee_bps(ac) / 1e4
             daily_rem = max(0.0, daily_limit - st.daily_loss)
             rp = LV.risk_pct(self.s) if L > 1 else self.r.max_risk_per_trade_pct
-            cap = (q.avg_bar_dollar_volume * self.ex.max_order_pct_bar_dollar_volume / 100
-                   if q.avg_bar_dollar_volume else None)          # D106: shrink to this cap; leverage unchanged
+            from app.risk.liquidity import cap_detail, order_cap
+            cap, liq_meta = order_cap(self.s, ac, p.symbol, q)    # D107 book+turnover; D106 shrink; leverage unchanged
             z = size_position(self.costs, self.s, ac, fill.price, p.stop, p.target, st.equity, st.cash, daily_rem,
                               L, rp * max(0.0, min(1.0, p.risk_mult)), max_notional=cap)
             qty, notional, planned, budget, fees, rr = z.qty, z.notional, z.planned_risk, z.budget, z.fees, z.rr_net
@@ -300,16 +302,15 @@ class RiskEngine:
             add("net_reward_risk", rr is not None and rr >= min_rr,
                 None if rr is None else round(rr, 3), min_rr, "after fees, spread and slippage")
             note = None
-            if q.avg_bar_dollar_volume:
-                pct = notional / q.avg_bar_dollar_volume * 100 if q.avg_bar_dollar_volume else 0.0
+            if cap is not None:
                 if z.capped_to is not None:
                     note = "Size reduced to fit market liquidity"
-                    add("order_vs_liquidity", pct <= self.ex.max_order_pct_bar_dollar_volume + 1e-9, round(pct, 4),
-                        self.ex.max_order_pct_bar_dollar_volume,
-                        f"{note} (${z.uncapped_notional:,.0f} → ${notional:,.0f}; {self.ex.max_order_pct_bar_dollar_volume:g}% of average bar volume; {L:g}x leverage unchanged)")
-                else:
-                    add("order_vs_liquidity", pct <= self.ex.max_order_pct_bar_dollar_volume, round(pct, 4),
-                        self.ex.max_order_pct_bar_dollar_volume, "% of average bar dollar volume")
+                add("order_vs_liquidity", notional <= cap + 1e-6, round(notional, 4), round(cap, 4),
+                    cap_detail(liq_meta, note, z.uncapped_notional, notional, L))
+            if (not self.costs.maker_entry(ac)) and getattr(q, "book", None) is not None and qty > 0:
+                walked = self.costs.buy_fill(ac, q.price, q.bid, q.ask, book=q.book, qty=qty)
+                if walked.price > 0:
+                    fill = walked
             d = RiskDecision(eid, False, qty, round(notional, 6), round(planned, 6), round(budget, 6),
                              fill.price, round(fees, 6), None if rr is None else round(rr, 3), C, note=note)
         else:

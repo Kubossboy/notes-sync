@@ -57,18 +57,19 @@ def failed(d):
 
 
 # ---------------------------------------------------------------- sizing
-def test_position_sizing_respects_quarter_percent_risk(env):
-    sid = add_signal(env.db)
+def test_position_sizing_respects_risk_budget(env):
+    # 6% stop so a 3% risk budget fits under the 50% notional cap
+    sid = add_signal(env.db, stop=94.0, target=120.0)
     d = env.risk.evaluate(proposal(env.db, sid), q(), NOW)
     assert d.approved, d.reason
-    assert d.risk_budget_usd == pytest.approx(2.5)
-    assert 2.3 < d.planned_risk_usd <= 2.5                         # sized to the budget incl. costs
+    assert d.risk_budget_usd == pytest.approx(30.0)
+    assert 27.0 < d.planned_risk_usd <= 30.0                       # sized to the budget incl. costs
     fill = d.expected_fill
     assert fill > 100.01                                            # ask + slippage
     fee = env.s.execution.crypto_fee_bps / 1e4
     slip = env.s.execution.slippage_bps_crypto / 1e4
-    per_unit = (fill - 99 * (1 - slip)) + fill * fee + 99 * (1 - slip) * fee
-    assert d.quantity == pytest.approx(2.5 / per_unit, abs=1e-5)
+    per_unit = (fill - 94 * (1 - slip)) + fill * fee + 94 * (1 - slip) * fee
+    assert d.quantity == pytest.approx(30.0 / per_unit, abs=1e-4)
     assert d.notional <= 500 + 1e-6 and d.rr_net >= 2.0
     rows = env.db.conn.execute("SELECT COUNT(*) FROM risk_checks WHERE evaluation_id=?", (d.evaluation_id,)).fetchone()[0]
     assert rows == len(d.checks) >= 20                              # every rule journaled
@@ -81,14 +82,14 @@ def test_risk_scales_with_current_equity(env):
                                 "stop_loss": 9, "take_profit": 13, "realized_pnl_usd": -200.0, "status": "closed",
                                 "trading_day_closed": "2026-11-01"})
     d = env.risk.evaluate(proposal(env.db, add_signal(env.db)), q(), NOW)
-    assert d.risk_budget_usd == pytest.approx(800 * 0.0025)
+    assert d.risk_budget_usd == pytest.approx(800 * 0.03)
 
 
 def test_position_cap_when_stop_is_very_tight(env):
     # tiny stop distance -> risk sizing would exceed 50 % of equity -> capped, so risk < budget
     sid = add_signal(env.db, entry=100, stop=99.8, target=100.8)
     d = env.risk.evaluate(proposal(env.db, sid), q(spread=0.0), NOW)
-    assert d.notional <= 500 + 1e-6 and d.planned_risk_usd <= 2.5
+    assert d.notional <= 500 + 1e-6 and d.planned_risk_usd <= d.risk_budget_usd
 
 
 # ---------------------------------------------------------------- rejections
@@ -251,7 +252,7 @@ def test_daily_loss_limit_and_consecutive_losses(env):
         pos, _ = open_btc(env, symbol=sym)
         env.sim.manage_position(pos, [bar(NOW + timedelta(minutes=1), 99, 99, 98, 98.5, sym=sym)], NOW + timedelta(minutes=2))
     st = env.led.state(NOW + timedelta(minutes=3))
-    assert st.consecutive_losses_today == 3 and 0 < st.daily_loss < 10
+    assert st.consecutive_losses_today == 3 and 0 < st.daily_loss < 90
     d = env.risk.evaluate(proposal(env.db, add_signal(env.db, "AVAX-USD")), q(), NOW + timedelta(minutes=3))
     assert {"consecutive_losses_today"} <= failed(d)
     assert "symbol_cooldown_after_loss" in failed(env.risk.evaluate(proposal(env.db, add_signal(env.db, "BTC-USD", score=76)),
@@ -262,7 +263,7 @@ def test_daily_loss_limit_blocks_new_entries(env):
     env.db.set_state("day_start_equity:2026-11-24", 1000.0)
     env.db.insert("positions", {"opened_ts": NOW.isoformat(), "closed_ts": NOW.isoformat(), "symbol": "X-USD",
                                 "asset_class": "crypto", "direction": "long", "quantity": 1, "entry_price": 10,
-                                "stop_loss": 9, "take_profit": 13, "realized_pnl_usd": -10.0, "status": "closed",
+                                "stop_loss": 9, "take_profit": 13, "realized_pnl_usd": -90.0, "status": "closed",
                                 "trading_day_closed": "2026-11-24"})
     d = env.risk.evaluate(proposal(env.db, add_signal(env.db)), q(), NOW)
     assert {"daily_loss_limit_not_reached", "position_size_positive"} <= failed(d)   # no budget left
@@ -271,7 +272,7 @@ def test_daily_loss_limit_blocks_new_entries(env):
     d2 = env.risk.evaluate(proposal(env.db, add_signal(env.db, now=nxt, expires=nxt + timedelta(minutes=5))),
                            q(ts=nxt), nxt)
     assert "daily_loss_limit_not_reached" not in failed(d2)
-    assert env.db.get_state("day_start_equity:2026-11-25") == pytest.approx(990.0)
+    assert env.db.get_state("day_start_equity:2026-11-25") == pytest.approx(910.0)
 
 
 # ---------------------------------------------------------------- audit trail

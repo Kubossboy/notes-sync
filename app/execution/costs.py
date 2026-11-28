@@ -54,7 +54,7 @@ class CostModel:
         return round(notional * self.fee_bps(ac, maker) / 1e4 + self.ex.commission_per_trade_usd, 8)
 
     def buy_fill(self, ac: AssetClass, last: float, bid: float | None = None, ask: float | None = None,
-                 maker: bool | None = None) -> Fill:
+                 maker: bool | None = None, book=None, qty: float | None = None) -> Fill:
         if self.maker_entry(ac) if maker is None else maker:
             if bid and ask and ask >= bid > 0:
                 ref, how = bid, "bid"
@@ -62,6 +62,9 @@ class CostModel:
                 ref, how = last * (1 - self.half_spread(ac)), "last-half-spread"
             px = ref * (1 + self.maker_slip())
             return Fill(px, ref, px - ref, f"post-only limit buy at {how} + {self.maker_slip() * 1e4:.1f}bps (maker)")
+        walked = self._walk(book, "buy", qty)
+        if walked:
+            return walked
         if ask and bid and ask >= bid > 0:
             ref, how = ask, "ask"
         else:
@@ -69,7 +72,11 @@ class CostModel:
         px = ref * (1 + self.slip(ac))
         return Fill(px, ref, px - ref, f"market buy at {how} + {self.slip(ac) * 1e4:.1f}bps slippage")
 
-    def sell_fill(self, ac: AssetClass, last: float, bid: float | None = None, ask: float | None = None) -> Fill:
+    def sell_fill(self, ac: AssetClass, last: float, bid: float | None = None, ask: float | None = None,
+                  book=None, qty: float | None = None) -> Fill:
+        walked = self._walk(book, "sell", qty)
+        if walked:
+            return walked
         if ask and bid and ask >= bid > 0:
             ref, how = bid, "bid"
         else:
@@ -77,11 +84,37 @@ class CostModel:
         px = ref * (1 - self.slip(ac))
         return Fill(px, ref, ref - px, f"market sell at {how} - {self.slip(ac) * 1e4:.1f}bps slippage")
 
-    def stop_fill(self, ac: AssetClass, stop: float, bar_open: float) -> Fill:
+    def stop_fill(self, ac: AssetClass, stop: float, bar_open: float, book=None, qty: float | None = None) -> Fill:
         ref = min(stop, bar_open)
-        px = ref * (1 - self.slip(ac))
         gap = " (gapped through stop: filled from bar open)" if bar_open < stop else ""
-        return Fill(px, stop, stop - px, f"stop-market at {ref:.6g} - {self.slip(ac) * 1e4:.1f}bps slippage{gap}")
+        # Use the book's impact *at this qty* as extra slippage below the trigger (the book
+        # at scan time is not the book at the stop, so we do not use its absolute VWAP).
+        slip = self.slip(ac)
+        if book is not None and qty and qty > 0:
+            imp = book.impact_bps("sell", qty)
+            if imp is not None:
+                # impact vs mid includes the half-spread; for a stop the trigger is already
+                # a price, so charge only the walk-past-the-touch component (vs best bid).
+                vwap, filled, _ = book.walk("sell", qty=qty)
+                if filled >= qty * 0.999 and book.best_bid > 0:
+                    touch = (book.best_bid - vwap) / book.best_bid
+                    slip = max(slip, max(0.0, touch))
+        px = ref * (1 - slip)
+        return Fill(px, stop, stop - px, f"stop-market at {ref:.6g} - {slip * 1e4:.1f}bps slippage{gap}")
+
+    def _walk(self, book, side: str, qty: float | None) -> Fill | None:
+        if book is None or not qty or qty <= 0:
+            return None
+        vwap, filled, _ = book.walk(side, qty=qty)
+        if filled < qty * 0.999 or vwap <= 0:
+            return None
+        mid = book.mid
+        bps = ((vwap - mid) if side == "buy" else (mid - vwap)) / mid * 1e4 if mid else 0.0
+        if side == "buy":
+            ref = book.best_ask
+            return Fill(vwap, ref, vwap - ref, f"market buy walking Bybit book, {bps:.1f}bps vs mid")
+        ref = book.best_bid
+        return Fill(vwap, ref, ref - vwap, f"market sell walking Bybit book, {bps:.1f}bps vs mid")
 
     def target_fill(self, ac: AssetClass, target: float, bar_open: float) -> Fill:
         px = max(target, bar_open)

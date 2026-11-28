@@ -10,6 +10,8 @@ from app.database.db import Database
     "https://api.coinbase.com/api/v3/brokerage/orders",
     "https://api.binance.com/api/v3/order",
     "https://api.kraken.com/0/private/AddOrder",
+    "https://api.bybit.com/v5/order/create",
+    "https://api.bybit.com/v5/position/set-leverage",
 ])
 def test_live_endpoints_blocked(url):
     with pytest.raises(LiveTradingForbidden):
@@ -21,6 +23,8 @@ def test_live_endpoints_blocked(url):
     "https://data-api.binance.vision/api/v3/ticker/price?symbol=BTCUSDT",
     "https://api.kraken.com/0/public/Ticker?pair=XBTUSD",
     "https://api.exchange.coinbase.com/products/BTC-USD/ticker",
+    "https://api.bybit.com/v5/market/orderbook?category=linear&symbol=SOLUSDT",
+    "https://api.bybit.com/v5/market/tickers?category=linear&symbol=BTCUSDT",
 ])
 def test_paper_and_public_endpoints_allowed(url):
     assert_url_allowed(url)

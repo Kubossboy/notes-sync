@@ -10,8 +10,8 @@ def test_defaults_match_spec():
     assert s.execution.leverage_enabled is False and s.execution.margin_enabled is False
     assert s.portfolio.starting_equity_usd == 1000.0
     eq = s.portfolio.starting_equity_usd
-    assert eq * s.risk.max_risk_per_trade_pct / 100 == pytest.approx(2.50)
-    assert eq * s.risk.max_daily_loss_pct / 100 == pytest.approx(10.0)
+    assert eq * s.risk.max_risk_per_trade_pct / 100 == pytest.approx(30.0)
+    assert eq * s.risk.max_daily_loss_pct / 100 == pytest.approx(90.0)
     assert s.risk.max_open_positions == 2
     assert s.risk.min_reward_risk == 2.0
     w = s.scoring.weights
@@ -27,7 +27,7 @@ def test_defaults_match_spec():
     {"risk": {"allow_martingale": True}},
     {"risk": {"allow_averaging_down": True}},
     {"risk": {"require_stop_loss": False}},
-    {"risk": {"max_risk_per_trade_pct": 5}},
+    {"risk": {"max_risk_per_trade_pct": 50}},
     {"risk": {"max_daily_loss_pct": 0}},
     {"scoring": {"min_score_to_trade": -1}},
     {"scoring": {"weights": {"technical": 0.9}}},
@@ -78,14 +78,14 @@ def test_scalp_profile_overlay_keeps_safety_limits():
     assert s.execution.allow_short is False
     assert s.risk.allow_martingale is False and s.risk.allow_averaging_down is False
     assert s.risk.require_stop_loss is True and s.risk.require_take_profit is True
-    assert s.risk.max_risk_per_trade_pct == 0.25
-    assert s.risk.max_daily_loss_pct == 1.0
+    assert s.risk.max_risk_per_trade_pct == 3.0
+    assert s.risk.max_daily_loss_pct == 9.0
     assert s.risk.max_open_positions == 2
     assert s.risk.max_consecutive_losses_per_day == 3
     assert s.risk.min_reward_risk == 1.5          # D97 scalp overlay
     assert s.risk.lev_min_reward_risk == 1.0     # D97 scalp overlay; default profile stays 2.0 / 1.2
-    assert s.risk.lev_max_daily_loss_pct == 50.0
-    assert s.risk.lev_max_risk_per_trade_pct == 25.0
+    assert s.risk.lev_max_daily_loss_pct == 9.0
+    assert s.risk.lev_max_risk_per_trade_pct == 3.0
     assert s.scanner.stock_timeframe == "1m"
     assert s.scanner.crypto_timeframe == "5m"
     assert s.scanner.lookback_bars == 180

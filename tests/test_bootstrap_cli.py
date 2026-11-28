@@ -62,7 +62,7 @@ def test_cli_status_and_halt(monkeypatch, settings, capsys):
     assert cli.main(["status"]) == 0
     st = json.loads(capsys.readouterr().out)
     assert st["execution_mode"] == "paper" and st["safe_state"]["halted"] is True
-    assert st["risk"]["max_risk_per_trade_usd"] == 2.5 and st["risk"]["max_daily_loss_usd"] == 10.0
+    assert st["risk"]["max_risk_per_trade_usd"] == 30.0 and st["risk"]["max_daily_loss_usd"] == 90.0
     assert cli.main(["resume", "--by", "test"]) == 0
     capsys.readouterr()
     cli.main(["status"])

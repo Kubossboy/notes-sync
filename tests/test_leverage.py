@@ -27,7 +27,7 @@ def lenv(tmp_path):
 def test_levels_and_limits(lenv):
     s = lenv[0]
     assert LV.liq_price(100, 100, 0.5) == pytest.approx(99.5)
-    assert LV.risk_pct(s) == 25.0 and LV.daily_pct(s) == 50.0
+    assert LV.risk_pct(s) == 3.0 and LV.daily_pct(s) == 9.0
     st, tg = LV.scalp_levels(s, 100.0, 99.0, 103.0, 0.2)
     assert tg == pytest.approx(100.25) and 99.7 <= st < 100 and st > 99.5        # tight, well before liquidation
 
