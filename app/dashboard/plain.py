@@ -41,16 +41,26 @@ def _span(bars: int, tf: str) -> str:
 
 def _rr(m, ctx, capped: bool) -> str:
     v, need = _num(m[1]), _f(m[2], 1)
+    waived = "fees off" in getattr(m, "string", "")
     if v <= 0:
-        s = "Skipped: fees would eat the whole profit."
+        s = ("Skipped: slippage and spread would eat the whole profit."
+             if waived else "Skipped: fees would eat the whole profit.")
     else:
         t = int(v * 100) / 100                     # truncate so 1.196 never reads as "1.2 (needs 1.2)"
         if t >= _num(m[2]):                        # rounded text: 1.196 is logged as "1.20 < 1.2"
-            s = f"Skipped: after fees, the profit is just under the {need}x-the-risk minimum (a very close call)."
+            if waived:
+                s = (f"Skipped: after slippage/spread (fees off for test), the profit is just under "
+                     f"the {need}x-the-risk minimum (a very close call).")
+            else:
+                s = f"Skipped: after fees, the profit is just under the {need}x-the-risk minimum (a very close call)."
         else:
-            s = f"Skipped: after fees, the profit would be only {t:.2f}x the risk (needs {need}x)."
+            if waived:
+                s = (f"Skipped: after slippage/spread (fees off for test), the profit would be only "
+                     f"{t:.2f}x the risk (needs {need}x).")
+            else:
+                s = f"Skipped: after fees, the profit would be only {t:.2f}x the risk (needs {need}x)."
     if capped:
-        s += f" Price is near a ceiling at {_f(m[3])}, so there is little room to rise."
+        s += f" Price is near a ceiling at {_f(m[3], 6)}, so there is little room to rise."
     return s
 
 
@@ -71,7 +81,9 @@ EXIT = {"take_profit": "Hit take-profit", "stop_loss": "Hit stop-loss", "time_ex
 _REG = {"bull": "rising", "bear": "falling", "sideways": "sideways"}
 
 RULES: list[tuple[str, object]] = [
+    (rf"net reward/risk {N} < {N} \(fees off for test, target capped by resistance {N}\)", lambda m, c: _rr(m, c, True)),
     (rf"net reward/risk {N} < {N} \(target capped by resistance {N}\)", lambda m, c: _rr(m, c, True)),
+    (rf"net reward/risk {N} < {N} \(fees off for test\)", lambda m, c: _rr(m, c, False)),
     (rf"net reward/risk {N} < {N}", lambda m, c: _rr(m, c, False)),
     (r"swing_entry_window.*", lambda m, c: "Overnight dip-buy only enters in the last 15 minutes before the close."),
     (r"swing: max overnight positions", lambda m, c: "Already holding the maximum number of overnight trades."),
@@ -97,6 +109,8 @@ RULES: list[tuple[str, object]] = [
     (rf"rvol {N} too low", lambda m, c: f"Trading volume is weak ({_f(m[1], 1)}x normal)."),
     (r"only (\d+) of last (\d+) bars below VWAP",
      lambda m, c: "Price never really dipped below the day's average, so there is no rebound to buy."),
+    (rf"ATR {N}% below round-trip cost {N}% \(fees off for test\)",
+     lambda m, c: f"Price moves too little ({_f(m[1])}% per candle) to beat slippage and spread ({_f(m[2])}%)."),
     (rf"ATR {N}% below round-trip cost {N}%",
      lambda m, c: f"Price moves too little ({_f(m[1])}% per candle) to beat the fees ({_f(m[2])}%)."),
     (r"volume not expanded.*", lambda m, c: "Trading volume is not picking up."),

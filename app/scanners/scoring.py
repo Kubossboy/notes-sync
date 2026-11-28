@@ -85,9 +85,15 @@ def build_plan(setup: Setup, ctx: StrategyContext, settings: Settings) -> Plan:
         min_rr = settings.validation.forward_test_min_reward_risk
     else:
         min_rr = settings.risk.min_reward_risk
+    waived = settings.fees_off(ctx.now)
     if rr_n < min_rr:
-        problems.append(f"net reward/risk {rr_n:.2f} < {min_rr}"
-                        + (f" (target capped by resistance {capped:.4f})" if capped else ""))
+        bits = []
+        if waived:
+            bits.append("fees off for test")
+        if capped:
+            bits.append(f"target capped by resistance {capped:.4f}")
+        extra = f" ({', '.join(bits)})" if bits else ""
+        problems.append(f"net reward/risk {rr_n:.2f} < {min_rr}" + extra)
     return Plan(e, s, target, risk, reward, cost, round(rr_g, 3), round(rr_n, 3), capped, problems)
 
 

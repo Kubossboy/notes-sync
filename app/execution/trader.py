@@ -498,7 +498,7 @@ class PaperTrader:
                     except Exception as e:
                         self.db.log_error("regime", e)
                     continue
-                rep = self.scanner.run(ac, symbols=syms, mode="live")
+                rep = self.scanner.run(ac, symbols=syms, mode="live", now=now)
                 run_ids.append(rep["run_id"])
                 report["scans"].append({"scanner": ac.value, "run_id": rep["run_id"], "signals": rep["signals"],
                                         "symbols": len(syms)})

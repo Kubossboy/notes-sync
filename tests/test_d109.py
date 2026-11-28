@@ -192,3 +192,83 @@ def test_migration_adds_waiver_columns(db):
     fills = {r[1] for r in db.conn.execute("PRAGMA table_info(simulated_fills)")}
     assert {"gross_fee_usd", "fees_waived"} <= fills
     assert "0015_fee_waiver.sql" in {r[0] for r in db.conn.execute("SELECT name FROM schema_migrations")}
+
+
+def _rr_net(entry, stop, target, cost_bps):
+    risk, reward = entry - stop, target - entry
+    cost = entry * 2 * cost_bps / 1e4
+    return (reward - cost) / (risk + cost)
+
+
+def test_sky_usd_rr_with_and_without_fees(settings):
+    """Replay of the Sat 28.11 18:32 / 18:34 Prague SKY-USD ceiling-breakout rejects."""
+    s = _s(settings)
+    entry, stop, target = 0.04927, 0.04846741521790635, 0.050305
+    # 18:32, spread 10.153 bps (signal 377, rr_net 0.962 stored)
+    bps_on = cost_bps_per_side(s, C, 10.153, at=UNTIL)
+    bps_off = cost_bps_per_side(s, C, 10.153, at=INSIDE)
+    assert bps_on == pytest.approx(5.5 + 3.0 + 10.153 / 2)
+    assert bps_off == pytest.approx(3.0 + 10.153 / 2)
+    assert _rr_net(entry, stop, target, bps_on) == pytest.approx(0.962, abs=0.001)
+    assert _rr_net(entry, stop, target, bps_off) == pytest.approx(1.083, abs=0.001)
+    # 18:34, spread 6.099 bps (dashboard 1.01x)
+    bps_on = cost_bps_per_side(s, C, 6.099, at=UNTIL)
+    bps_off = cost_bps_per_side(s, C, 6.099, at=INSIDE)
+    assert _rr_net(entry, stop, target, bps_on) == pytest.approx(1.005, abs=0.001)
+    assert _rr_net(entry, stop, target, bps_off) == pytest.approx(1.131, abs=0.001)
+    # both still below the 1.2 floor even with fees waived
+    assert _rr_net(entry, stop, target, bps_off) < 1.2
+
+
+def test_scanner_run_without_now_still_drops_fee_bps(settings, db, monkeypatch):
+    """The live trader used to call Scanner.run() with now=None; the waiver must still apply."""
+    import app.scanners.scanner as SN
+    from tests.test_scanner import NOW as SCAN_NOW, make
+
+    s = _s(settings, db, fees={"disabled_from": (SCAN_NOW - timedelta(hours=1)).isoformat(),
+                               "disabled_until": (SCAN_NOW + timedelta(hours=1)).isoformat()})
+    class _DT:
+        @staticmethod
+        def now(tz=None):
+            return SCAN_NOW
+    monkeypatch.setattr(SN, "datetime", _DT)
+    sc, _ = make(s, db, monkeypatch)
+    seen = {}
+
+    def wrap(sym, ac, tf, mode, run_id, now):
+        seen["now"] = now
+        seen["bps"] = cost_bps_per_side(s, ac, 10.153, at=now)
+        return {"symbol": sym, "signals": []}
+
+    sc._scan_symbol = wrap
+    sc.run(C, ["BTC-USD"], "live")          # deliberately omit now=
+    assert seen["now"] == SCAN_NOW
+    assert s.fees_off(SCAN_NOW)
+    assert seen["bps"] == pytest.approx(3.0 + 10.153 / 2)
+    assert cost_bps_per_side(s, C, 10.153, at=None) == pytest.approx(5.5 + 3.0 + 10.153 / 2)
+
+
+def test_run_once_forwards_now_to_scanner(settings, db, monkeypatch):
+    from app.core.safety import SafeState
+    from app.execution.trader import PaperTrader
+    from tests.test_risk_execution import FakeEngine, NOW as TNOW
+
+    seen = {}
+
+    class FakeScanner:
+        def run(self, ac, symbols=None, mode="live", now=None):
+            seen["now"] = now
+            return {"run_id": 1, "signals": 0}
+
+        def _current_regime(self, *a, **k):
+            return None
+
+    tr = PaperTrader(_s(settings, db), db, SafeState(db), FakeEngine(), scanner=FakeScanner())
+    monkeypatch.setattr(tr, "scan_batch", lambda ac, now: ["BTC-USD"] if ac == C else [])
+    monkeypatch.setattr(tr, "pending_signals", lambda now: [])
+    monkeypatch.setattr(tr, "candidates", lambda ids: [])
+    monkeypatch.setattr(tr, "_shadow", lambda fn: fn() if False else [])
+    monkeypatch.setattr(tr, "_breadth", lambda ids: None)
+    tr.run_once(TNOW, scan=True)
+    assert seen["now"] is TNOW
+

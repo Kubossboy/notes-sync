@@ -601,4 +601,11 @@ Rule: a strategy is enabled in a regime only if that cell is positive both IS an
   or move `fees.disabled_until` in `config/default.yaml`. Leave the new DB columns: they are
   harmless when fees are on (`gross_fees_usd` equals `fees_usd`, `fees_waived = 0`).
 - **Tests:** `tests/test_d109.py`.
+- **Follow-up (same evening):** the 18:32 / 18:34 Prague SKY-USD "after fees, 1.01x (needs 1.2x)"
+  rejects were case (a), not just wording. `PaperTrader.run_once` called `Scanner.run()` without
+  `now`, so `cost_bps_per_side(..., at=None)` kept charging the 5.5 bps taker fee. Recomputed:
+  18:32 0.962 with fees / 1.083 without; 18:34 1.005 / 1.131. Both still under 1.2, and depth
+  also failed, so the skip stays, but the number was the with-fees one. Fix: pass `now` into
+  `Scanner.run`, default the clock at the start of a scan, and during the window the dashboard
+  says "after slippage/spread (fees off for test)".
 

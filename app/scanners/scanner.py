@@ -44,6 +44,7 @@ class Scanner:
     def run(self, asset_class: AssetClass, symbols: list[str] | None = None, mode: str = "live",
             now: datetime | None = None) -> dict:
         assert mode in ("live", "research")
+        now = now or datetime.now(timezone.utc)   # D109: fee waiver and cost_bps need a real clock
         stock = asset_class == AssetClass.STOCK
         symbols = symbols or (self.settings.markets.stocks.watchlist if stock
                               else self.settings.markets.crypto.watchlist)

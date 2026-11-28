@@ -152,7 +152,7 @@ def test_config_and_plain_english(settings):
 
 def test_ai_veto_blocks_swing_entry(settings, db):
     t = trader(settings, db, {"AAA": bars()})
-    t.scanner.run = lambda ac, symbols=None, mode=None: {"run_id": None, "signals": 0}
+    t.scanner.run = lambda ac, symbols=None, mode=None, now=None: {"run_id": None, "signals": 0}
     t._llm_check = lambda row, now: {"decision": "VETO", "reason": "Fraud probe announced."}
     rep = t.run_once(TUE_WIN)
     ex = [e for e in rep["executions"] if e["symbol"] == "AAA"]

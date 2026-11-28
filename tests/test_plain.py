@@ -9,6 +9,10 @@ def test_examples():
         "Price is near a ceiling at 359.5, so there is little room to rise.")
     assert explain("net reward/risk -0.58 < 1.2").startswith("Skipped: fees would eat the whole profit.")
     assert "1.19x the risk (needs 1.2x)" in explain("net reward/risk 1.196 < 1.2")
+    assert explain("net reward/risk 1.01 < 1.2 (fees off for test, target capped by resistance 0.0503)") == (
+        "Skipped: after slippage/spread (fees off for test), the profit would be only 1.01x the risk (needs 1.2x). "
+        "Price is near a ceiling at 0.0503, so there is little room to rise.")
+    assert "after fees, the profit would be only 1.01x" in explain("net reward/risk 1.01 < 1.2")
     assert explain("price 2.87 < 5.0") == "Stock is too cheap (under $5)."
     assert explain("avg $vol/bar 1,300,000 < 2,000,000").startswith("Too little trading volume")
     assert explain("momentum_breakout: close not above 48-bar high", tf="15m") == \
