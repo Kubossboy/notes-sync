@@ -1,4 +1,4 @@
-"""D109: time-bounded paper fee waiver (auto-expires Sun 29.11 18:00 Europe/Prague)."""
+"""D109: time-bounded paper fee waiver (auto-expires Mon 30.11 18:00 Europe/Prague)."""
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -18,7 +18,7 @@ from tests.test_risk_execution import add_signal, proposal, q
 
 PRAGUE = ZoneInfo("Europe/Prague")
 FROM = datetime(2026, 11, 28, 17, 0, tzinfo=PRAGUE)
-UNTIL = datetime(2026, 11, 29, 18, 0, tzinfo=PRAGUE)
+UNTIL = datetime(2026, 11, 30, 18, 0, tzinfo=PRAGUE)
 INSIDE = datetime(2026, 11, 29, 12, 0, tzinfo=PRAGUE)
 BEFORE = datetime(2026, 11, 28, 16, 0, tzinfo=PRAGUE)
 C = AssetClass.CRYPTO
@@ -40,7 +40,7 @@ def test_default_yaml_window_and_label():
     s = load_settings()
     assert s.fees.disabled_from == FROM
     assert s.fees.disabled_until == UNTIL
-    assert fee_test_label(s.fees.disabled_until) == "Test bez poplatků a skluzu do ne 29.11 18:00"
+    assert fee_test_label(s.fees.disabled_until) == "Test bez poplatků a skluzu do po 30.11 18:00"
     assert s.fees.disable_slippage is True
     assert s.slippage_off(None) is False
     assert s.slippage_off(INSIDE) is True
@@ -182,7 +182,7 @@ def test_dashboard_note_during_window_hidden_after(settings, db):
         "gross_slippage_usd": 0.40, "slippage_waived": 1})
     note = fee_test_view(s, db, INSIDE)
     assert note is not None and note["active"]
-    assert note["label"] == "Test bez poplatků a skluzu do ne 29.11 18:00"
+    assert note["label"] == "Test bez poplatků a skluzu do po 30.11 18:00"
     assert note["pnl_ideal"] == pytest.approx(10.0)
     assert note["pnl_with_slippage"] == pytest.approx(9.60)
     assert note["pnl_with_slippage_and_fees"] == pytest.approx(8.35)

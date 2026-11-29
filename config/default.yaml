@@ -44,11 +44,11 @@ execution:
   alpaca_paper_orders_enabled: true    # Alpaca PAPER mirror (paper-api only), approved by Kubiqq 2026-11-24 (DECISIONS D85)
 
 
-# D109/D110: temporary paper fee+slippage-off window (auto-expires Sun 29.11 18:00 Europe/Prague).
+# D109/D110/D111: temporary paper fee+slippage-off window (auto-expires Mon 30.11 18:00 Europe/Prague).
 # Fills at mid/quote; no modeled slippage/spread in R:R. D107 size caps and spread/depth safety rejects stay on.
 fees:
   disabled_from: "2026-11-28T17:00:00+01:00"
-  disabled_until: "2026-11-29T18:00:00+01:00"
+  disabled_until: "2026-11-30T18:00:00+01:00"
   disable_slippage: true
 
 portfolio:
@@ -98,8 +98,9 @@ data:
   stock_sources: ["yahoo", "alpaca"]   # alpaca used only when ALPACA_* keys are set (IEX feed, read-only data)
   crypto_sources: ["coinbase", "kraken", "binance"]   # priority order; all used for cross-checks
   include_prepost: true
-  # D98: divergent/missing data on a core symbol -> global SAFE STATE (unchanged); on any other
-  # wide-universe symbol -> that symbol is quarantined (skipped) for the cycle, the rest keeps trading.
+  # D98/D111: non-core symbols are quarantined on bad data. Core symbols: skip a bad source,
+  # repair bar-boundary glitches, quarantine for the cycle; SAFE STATE only if it persists
+  # for invalid_data_halt_scans consecutive scans or 2+ core symbols fail together.
   core_symbols: ["SPY", "QQQ", "AAPL", "MSFT", "NVDA", "TSLA", "AMD", "META", "BTC-USD", "ETH-USD", "SOL-USD"]
   live_max_age_bars: 2.0
   live_grace_seconds: 60
@@ -111,6 +112,7 @@ data:
   min_sources_crypto: 2
   max_quote_spread_bps: 200
   halt_on_invalid_data: true
+  invalid_data_halt_scans: 5   # D111: ~2.5 min at a 30s cycle
 
 scanner:
   stock_timeframe: "5m"

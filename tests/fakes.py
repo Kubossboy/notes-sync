@@ -43,7 +43,7 @@ def bars(symbol, n=10, tf_s=300, end=None, start_price=100.0, ac=AssetClass.CRYP
     for i in range(n):
         t = end - timedelta(seconds=tf_s * (n - 1 - i))
         o, c = p, p * 1.001
-        out.append(Candle(symbol, ac, source, {60: "1m", 300: "5m"}[tf_s], t, o, max(o, c) * 1.0005,
+        out.append(Candle(symbol, ac, source, {60: "1m", 300: "5m", 900: "15m", 3600: "1h"}[tf_s], t, o, max(o, c) * 1.0005,
                           min(o, c) * 0.9995, c, 10.0, is_complete=not (forming and i == n - 1),
                           session=session))
         p = c

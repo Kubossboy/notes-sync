@@ -44,24 +44,27 @@ def test_fallback_when_primary_unreachable_no_halt(settings, db):
     assert count(db, "SELECT COUNT(*) FROM system_events WHERE event_type='source_unreachable'") == 1
 
 
-def test_invalid_ohlc_triggers_safe_state(settings, db):
+def test_invalid_ohlc_on_one_source_does_not_halt(settings, db):
+    """D111: a bad primary is skipped; a working fallback keeps the bot running."""
     bad = bars("BTC-USD")
     bad[2] = replace(bad[2], high=bad[2].low / 2)
     eng, safe = make(settings, db, coinbase=FakeProvider("coinbase", bad))
     r = eng.get_candles("BTC-USD", "5m", now=NOW)
-    assert not safe.trading_allowed() and "invalid candles from coinbase" in safe.status().reason
-    assert r.series.source == "kraken"   # valid data still returned, but trading is halted
+    assert safe.trading_allowed()
+    assert r.series.source == "kraken"
     assert count(db, "SELECT COUNT(*) FROM market_observations WHERE source='coinbase'") == 0
 
 
-def test_malformed_payload_triggers_safe_state_and_error_row(settings, db):
+def test_malformed_payload_skips_source_and_logs_error(settings, db):
+    """D111: a bad payload on one source is logged and skipped, not a global halt."""
     eng, safe = make(settings, db, kraken=FakeProvider("kraken", exc=DataFormatError("schema changed")))
-    eng.get_candles("BTC-USD", "5m", now=NOW)
-    assert not safe.trading_allowed()
+    r = eng.get_candles("BTC-USD", "5m", now=NOW)
+    assert safe.trading_allowed() and r.series.tradable
     assert count(db, "SELECT COUNT(*) FROM errors WHERE module='data.kraken'") == 1
 
 
-def test_all_sources_down_returns_cached_and_halts(settings, db):
+def test_all_sources_down_returns_cached_without_immediate_halt(settings, db):
+    """D111: first failures quarantine and return cache; they do not halt yet."""
     eng, safe = make(settings, db)
     eng.get_candles("BTC-USD", "5m", now=NOW)               # warm the cache
     down = {n: FakeProvider(n, exc=ProviderError("down")) for n in ("coinbase", "kraken", "binance")}
@@ -69,14 +72,16 @@ def test_all_sources_down_returns_cached_and_halts(settings, db):
     r = eng2.get_candles("BTC-USD", "5m", now=NOW)
     assert r.series.status == DataStatus.CACHED and not r.series.tradable
     assert len(r.series.candles) == 9 and {c.source for c in r.series.candles} == {"coinbase"}
-    assert r.halted and not safe2.trading_allowed()
+    assert not r.halted and safe2.trading_allowed()
+    assert any("quarantined:" in i for i in r.series.issues)
 
 
-def test_nothing_cached_is_unavailable(settings, db):
+def test_nothing_cached_is_unavailable_without_immediate_halt(settings, db):
     down = {n: FakeProvider(n, exc=ProviderError("down")) for n in ("coinbase", "kraken", "binance")}
     eng, safe = make(settings, db, **down)
     r = eng.get_candles("ETH-USD", "5m", now=NOW)
-    assert r.series.status == DataStatus.UNAVAILABLE and not safe.trading_allowed()
+    assert r.series.status == DataStatus.UNAVAILABLE and safe.trading_allowed()
+    assert any("quarantined:" in i for i in r.series.issues)
 
 
 def test_unsupported_symbol_does_not_halt(settings, db):
@@ -85,13 +90,15 @@ def test_unsupported_symbol_does_not_halt(settings, db):
     assert r.series.status == DataStatus.UNAVAILABLE and safe.trading_allowed()
 
 
-def test_divergent_sources_halt(settings, db):
+def test_divergent_sources_quarantine_without_immediate_halt(settings, db):
+    """D111: one-cycle divergence on a single core symbol is quarantined, not a halt."""
     hi = [replace(c, open=c.open * 1.1, high=c.high * 1.1, low=c.low * 1.1, close=c.close * 1.1)
           for c in bars("BTC-USD")]
     eng, safe = make(settings, db, kraken=FakeProvider("kraken", hi),
                      binance=FakeProvider("binance", exc=ProviderError("down")))
     r = eng.get_candles("BTC-USD", "5m", now=NOW)
-    assert r.crosscheck.verdict == "divergent" and not safe.trading_allowed()
+    assert r.crosscheck.verdict == "divergent" and safe.trading_allowed()
+    assert any("quarantined:" in i for i in r.series.issues)
 
 
 def test_outlier_primary_is_replaced(settings, db):

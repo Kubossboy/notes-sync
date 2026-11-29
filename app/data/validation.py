@@ -69,6 +69,32 @@ def retag_completeness(candles: list[Candle], timeframe: str, asof: datetime) ->
     return out
 
 
+def repair_boundary_candles(candles: list[Candle], timeframe: str, asof: datetime
+                            ) -> tuple[list[Candle], list[str]]:
+    """Fix bar-boundary glitches: retag completeness, then drop a premature next bar
+    (exchange published the new bar while the previous one was still forming).
+    Mid-series forming bars whose close is already due are retagged complete."""
+    if not candles:
+        return candles, []
+    asof = as_utc(asof)
+    notes: list[str] = []
+    tagged = retag_completeness(candles, timeframe, asof)
+    out: list[Candle] = []
+    step = tf_seconds(timeframe)
+    for i, c in enumerate(tagged):
+        close_t = as_utc(c.open_time) + timedelta(seconds=step)
+        if not c.is_complete and i != len(tagged) - 1:
+            if close_t > asof:
+                # still the current bar; later bars arrived early — keep this as last forming
+                dropped = len(tagged) - i - 1
+                notes.append(f"dropped {dropped} premature bar(s) after {c.open_time.isoformat()}")
+                out.append(c)
+                break
+            # close already due; retag should have marked it complete. Keep the retagged bar.
+        out.append(c)
+    return out, notes
+
+
 def validate_candles(candles: list[Candle], timeframe: str, asset_class: AssetClass,
                      cfg: DataSection, now: datetime | None = None,
                      clock: datetime | None = None) -> tuple[list[str], list[str]]:

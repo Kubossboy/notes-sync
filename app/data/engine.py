@@ -1,10 +1,11 @@
 """MARKET DATA ENGINE: fetch -> normalize -> validate -> label -> cross-check -> persist.
 
-Safe-state policy (DECISIONS.md D24):
-* invalid data (malformed payload / OHLC or timestamp violations) -> SAFE STATE
-* every configured source of a symbol unreachable -> SAFE STATE, cached data
-  is returned labelled CACHED (never tradable)
-* cross-source divergence beyond tolerance with no majority -> SAFE STATE
+Safe-state policy (DECISIONS.md D24, D98, D111):
+* a transient bar-boundary glitch is repaired (retag / drop a premature next bar)
+* a bad source is skipped; a working fallback is used; the symbol is quarantined
+  for the cycle if every source fails (D98 for non-core, D111 also for core)
+* SAFE STATE only if invalid / missing data on a core symbol persists for
+  `invalid_data_halt_scans` consecutive scans, or 2+ core symbols fail together
 * a single unreachable source with a working fallback -> warning only
 * stale data / closed market -> not tradable, no halt
 """
@@ -27,7 +28,8 @@ from app.data.providers.base import BaseProvider, DataFormatError, EmptyBook, Pr
 from app.data.providers.crypto import BinanceProvider, CoinbaseProvider, KrakenProvider
 from app.data.providers.yahoo import YahooProvider
 from app.data.validation import (as_of_lagged_behind_clock, as_utc, effective_as_of,
-                                 label_freshness, retag_completeness, validate_candles, wall_clock)
+                                 label_freshness, repair_boundary_candles, retag_completeness,
+                                 validate_candles, wall_clock)
 from app.database.db import Database, utcnow
 
 log = get_logger("data.engine")
@@ -110,38 +112,36 @@ class MarketDataEngine:
                     result.series = primary = alt
             if result.crosscheck and result.crosscheck.verdict == "divergent":
                 msg = f"cross-source divergence on {symbol} {timeframe}: {result.crosscheck.deviations_bps}"
-                if self._is_core(symbol):
-                    result.halted = self._halt(msg)
-                else:                  # wide-universe symbol: quarantine it for this cycle, keep trading the rest
-                    primary.issues.append("quarantined: " + msg)
-                    log.warning("market data problem (symbol quarantined): %s", msg)
+                result.halted = self._quality_failure(symbol, msg, primary)
         failed = [a.source for a in attempts if not a.ok]
         if failed:
             primary.warnings.append(f"sources failed: {failed}")
+        if not result.halted and not any(i.startswith("quarantined:") for i in (primary.issues or [])):
+            self._clear_quality_strike(symbol)
         return result
 
     def _fetch_one(self, name, symbol, ac, timeframe, limit, attempts, now) -> CandleSeries | None:
         prov = self.providers[name]
         fetched_at = wall_clock()          # always a fresh UTC clock; never reuse a cycle-start now
         asof = as_utc(now) if now is not None else fetched_at
+        repair_notes: list[str] = []
         try:
             candles = prov.fetch_candles(symbol, timeframe, limit, now=asof)
-            # After VM sleep or a long cycle the caller may pass a stale as-of. Re-tag
-            # completeness against the wall clock so already-closed bars are not left
-            # "forming" in the middle of the series (which would halt as invalid).
+            # D98: after VM sleep, refresh a stale as-of. D111: always repair bar-boundary
+            # glitches (mid-series forming bar, premature next bar) against the effective as-of.
             if candles and as_of_lagged_behind_clock(asof, fetched_at, candles):
                 asof = fetched_at
-                candles = retag_completeness(candles, timeframe, asof)
+            if candles:
+                asof = effective_as_of(asof, fetched_at, candles)
+                candles, repair_notes = repair_boundary_candles(candles, timeframe, asof)
         except SymbolNotSupported as e:
             attempts.append(SourceAttempt(name, False, str(e), "unsupported"))
             return None
         except DataFormatError as e:
             attempts.append(SourceAttempt(name, False, str(e), "invalid"))
             self.db.log_error(f"data.{name}", e)
-            if self._is_core(symbol):
-                self._halt(f"invalid payload from {name} for {symbol}: {e}")
-            else:
-                log.warning("market data problem (source skipped): %s", f"invalid payload from {name} for {symbol}: {e}")
+            # D111: skip this source; halt only if the symbol has no usable source left (see _all_failed)
+            log.warning("market data problem (source skipped): %s", f"invalid payload from {name} for {symbol}: {e}")
             return None
         except ProviderError as e:
             attempts.append(SourceAttempt(name, False, str(e), "unreachable"))
@@ -151,17 +151,15 @@ class MarketDataEngine:
         issues, warns = validate_candles(candles, timeframe, ac, self.cfg, asof, clock=fetched_at)
         if getattr(prov, "last_skipped_nulls", 0):
             warns.append(f"{prov.last_skipped_nulls} null bar(s) skipped")
+        if repair_notes:
+            warns.extend(repair_notes)
         series.issues, series.warnings = issues, warns
         if issues:
             attempts.append(SourceAttempt(name, False, "; ".join(issues[:3]), "invalid"))
             self.db.log_event("invalid_market_data", f"data.{name}", f"{symbol} {timeframe}",
                               "error", {"issues": issues[:20]})
-            if issues == ["no candles returned"]:
-                return None   # empty answer = missing data, handled by fallback/all-failed path
-            if self._is_core(symbol):
-                self._halt(f"invalid candles from {name} for {symbol}: {issues[0]}")
-            else:
-                log.warning("market data problem (source skipped): %s", f"invalid candles from {name} for {symbol}: {issues[0]}")
+            # D111: do not halt on a single bad source; a fallback or the next scan can recover
+            log.warning("market data problem (source skipped): %s", f"invalid candles from {name} for {symbol}: {issues[0]}")
             return None
         label_freshness(series, self.cfg, asof, clock=fetched_at)
         self.persist_candles(series)
@@ -194,11 +192,7 @@ class MarketDataEngine:
         halted = False
         if not only_unsupported:
             msg = f"no valid market data for {symbol} {timeframe} from any source"
-            if self._is_core(symbol):
-                halted = self._halt(msg)
-            else:
-                series.issues.append("quarantined: " + msg)
-                log.warning("market data problem (symbol quarantined): %s", msg)
+            halted = self._quality_failure(symbol, msg, series)
         return FetchResult(series, attempts, halted=halted)
 
     # ------------------------------------------------------------ quotes
@@ -296,8 +290,59 @@ class MarketDataEngine:
                        r["volume"], True, r["session"]) for r in reversed(rows)]
 
     # ------------------------------------------------------------ safety
+    QUALITY_STRIKES_KEY = "data_quality_strikes"
+    MULTI_CORE_WINDOW_S = 120
+
+    def _load_strikes(self) -> dict:
+        raw = self.db.get_state(self.QUALITY_STRIKES_KEY, {}) or {}
+        return dict(raw) if isinstance(raw, dict) else {}
+
+    def _save_strikes(self, d: dict) -> None:
+        self.db.set_state(self.QUALITY_STRIKES_KEY, d)
+
+    def _clear_quality_strike(self, symbol: str) -> None:
+        d = self._load_strikes()
+        if symbol in d:
+            d.pop(symbol, None)
+            self._save_strikes(d)
+
+    def _quality_failure(self, symbol: str, reason: str, series: CandleSeries | None = None) -> bool:
+        """Quarantine the symbol this cycle. Halt only when D111 escalation rules fire."""
+        if series is not None and not any(i.startswith("quarantined:") for i in (series.issues or [])):
+            series.issues.append("quarantined: " + reason)
+        log.warning("market data problem (symbol quarantined): %s", reason)
+        if not self.cfg.halt_on_invalid_data:
+            return False
+        now = wall_clock().isoformat()
+        d = self._load_strikes()
+        prev = d.get(symbol) or {}
+        n = int(prev.get("n", 0) or 0) + 1
+        d[symbol] = {"n": n, "reason": reason, "since": prev.get("since") or now, "last": now}
+        self._save_strikes(d)
+        if not self._is_core(symbol):
+            return False
+        if n >= int(self.cfg.invalid_data_halt_scans):
+            return self._halt(reason)
+        recent = 0
+        clock = wall_clock()
+        for sym, info in d.items():
+            if not self._is_core(sym):
+                continue
+            last = info.get("last")
+            if not last:
+                continue
+            try:
+                t = as_utc(datetime.fromisoformat(str(last)))
+            except ValueError:
+                continue
+            if (clock - t).total_seconds() <= self.MULTI_CORE_WINDOW_S:
+                recent += 1
+        if recent >= 2:
+            return self._halt(reason)
+        return False
+
     def _is_core(self, symbol: str) -> bool:
-        """Core symbols keep the global SAFE STATE on bad data; others are only quarantined (D98)."""
+        """Core symbols can escalate to SAFE STATE (D111); others are only quarantined (D98)."""
         core = self.cfg.core_symbols
         return not core or symbol.upper() in core
 

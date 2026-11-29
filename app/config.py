@@ -186,6 +186,9 @@ class DataSection(_Strict):
     min_sources_crypto: int = Field(2, ge=1)
     max_quote_spread_bps: float = Field(200, gt=0)   # wider quotes (e.g. IEX after hours) excluded from consensus         # consensus needs this many agreeing sources
     halt_on_invalid_data: Literal[True] = True       # spec section 15: invalid data -> safe state
+    # D111: a single bad source / bar-boundary glitch is retried; SAFE STATE only after
+    # this many consecutive failed scans of a core symbol, or 2+ core symbols failing together.
+    invalid_data_halt_scans: int = Field(5, ge=1, le=30)
 
     @model_validator(mode="after")
     def _check(self) -> "DataSection":

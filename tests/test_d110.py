@@ -1,4 +1,4 @@
-"""D110: same window also waives modeled slippage / spread / book-walk fills (auto-expires Sun 29.11 18:00)."""
+"""D110: same window also waives modeled slippage / spread / book-walk fills (auto-expires Mon 30.11 18:00)."""
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -32,7 +32,7 @@ def test_window_and_flag_match_fees():
     assert s.slippage_off(FROM) is True
     assert s.slippage_off(INSIDE) is True
     assert s.slippage_off(UNTIL) is False
-    assert fee_test_label(s.fees.disabled_until) == "Test bez poplatků a skluzu do ne 29.11 18:00"
+    assert fee_test_label(s.fees.disabled_until) == "Test bez poplatků a skluzu do po 30.11 18:00"
 
 
 def test_fill_at_mid_records_would_be_slip_during_window(settings):

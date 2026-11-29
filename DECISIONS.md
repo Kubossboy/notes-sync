@@ -597,8 +597,8 @@ Rule: a strategy is enabled in a regime only if that cell is positive both IS an
 - **Dashboard:** on the Home card, a small note "Test bez poplatků do ne 29.11 18:00" plus
   window P&L without fees vs with fees. Hidden automatically after the deadline (export time
   and in the browser, so a slightly stale snapshot also disappears at 18:00).
-- **Reverse:** after 29.11 18:00 the switch is already inert. To end the test early, delete
-  or move `fees.disabled_until` in `config/default.yaml`. Leave the new DB columns: they are
+- **Reverse:** originally after 29.11 18:00; **extended by D111** to Mon 30.11 18:00. To end the
+  test early, delete or move `fees.disabled_until` in `config/default.yaml`. Leave the new DB columns: they are
   harmless when fees are on (`gross_fees_usd` equals `fees_usd`, `fees_waived = 0`).
 - **Tests:** `tests/test_d109.py`.
 - **Follow-up (same evening):** the 18:32 / 18:34 Prague SKY-USD "after fees, 1.01x (needs 1.2x)"
@@ -639,8 +639,35 @@ Rule: a strategy is enabled in a regime only if that cell is positive both IS an
   slippage + fees. Hidden automatically after the deadline (export time and in the browser).
   Filter wording during the window says the skip is "even with fees and slippage off for
   this test", not "after fees" or "after slippage/spread".
-- **Reverse:** after 29.11 18:00 the switch is already inert. To end the test early, delete
-  or move `fees.disabled_until` (or set `disable_slippage: false`) in `config/default.yaml`.
+- **Reverse:** originally after 29.11 18:00; **extended by D111** to Mon 30.11 18:00. To end the
+  test early, delete or move `fees.disabled_until` (or set `disable_slippage: false`) in `config/default.yaml`.
   Leave the new DB columns: they are harmless when costs are on.
 - **Tests:** `tests/test_d110.py` (and wording/label updates in `tests/test_d109.py`,
   `tests/test_plain.py`).
+
+## D111 — resume after BTC bar-boundary halt; delay SAFE STATE; extend fee window (2026-11-29)
+- **Trigger:** Sun 29.11 06:15:01 Europe/Prague the bot entered SAFE STATE and stayed paused
+  (dashboard: "Paused for safety"). Reason: `invalid candles from binance for BTC-USD`:
+  the 05:00 UTC (06:00 Prague) 15-minute bar was still flagged incomplete while a later bar
+  was already in the series ("incomplete candle is not the last one"). BTC-USD is a core
+  symbol, so one bad Binance series halted everything, even though Coinbase was fine.
+  The atlas workflow kept running green and publishing the dashboard, but scans stopped.
+  This is the same class of false halt as D98 (26.11) and the 27.11 Alpaca empty-quote
+  pause: it does not clear itself. Kubiqq approved an explicit resume at 16:23 Prague
+  (`ops/resume.txt` id `2026-11-29-binance-btc-incomplete-bar`).
+- **Guard (data quality):** a transient bar-boundary glitch is repaired first — completeness
+  is retagged against the effective as-of, and a premature next bar is dropped. A single bad
+  source is skipped (the working fallback is used). If a core symbol still has no usable
+  source, it is quarantined for that cycle (the D98 per-symbol skip, now also for core
+  symbols) and retried on the next scan. SAFE STATE is raised only if the same core symbol
+  fails `invalid_data_halt_scans` (5) consecutive scans (~2.5 min at a 30s cycle), or if
+  two or more core symbols fail inside a 120s window. Genuine persistent bad data still
+  pauses the bot. Quote-level core halts and unexpected engine exceptions are unchanged.
+  Strikes live in `system_state.data_quality_strikes` and reset when a symbol fetches cleanly.
+- **Test window:** the D109/D110 fee+slippage-off window is extended to
+  `fees.disabled_until: 2026-11-30T18:00:00+01:00` (Mon 30.11 18:00 Europe/Prague). The Home
+  note becomes "Test bez poplatků a skluzu do po 30.11 18:00" and still auto-hides after
+  the deadline. Fees and slippage resume at 18:00 sharp on Monday.
+- **Tests:** `tests/test_d111.py` (including a replay of the 06:15 BTC-USD glitch that must
+  not halt), plus updated expectations in `tests/test_engine.py`, `tests/test_d109.py`,
+  `tests/test_d110.py`.
