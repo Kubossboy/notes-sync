@@ -101,7 +101,7 @@ def test_scalp_profile_overlay_keeps_safety_limits():
 
 def test_default_profile_still_blocks_low_scores_and_keeps_resistance_cap():
     s = load_settings()
-    assert s.scoring.min_score_to_trade == 70
+    assert s.scoring.min_score_to_trade == 60   # D113: was 70
     assert s.validation.paper_trade_unvalidated is False
     assert s.scanner.cap_target_by_resistance is True
     assert s.scanner.max_stop_atr == 3.0

@@ -149,7 +149,7 @@ class Weights(_Strict):
 
 
 class ScoringSection(_Strict):
-    min_score_to_trade: int = Field(70, ge=0, le=100)  # default 70; D96 allows paper-scalp overlays below the old spec floor of 60
+    min_score_to_trade: int = Field(60, ge=0, le=100)  # D113: default 60 (was 70); D96 scalp overlay may go lower
     weights: Weights = Weights()
 
 
@@ -217,8 +217,8 @@ class ScannerSection(_Strict):
     signal_ttl_bars: int = Field(3, ge=1)
     stock_min_avg_dollar_volume: float = Field(2_000_000, ge=0)   # per bar, last 20 regular bars
     stock_min_price: float = Field(5.0, gt=0)
-    crypto_max_spread_bps: float = Field(10.0, gt=0)
-    crypto_min_depth_usd_05: float = Field(50_000, ge=0)        # each side within 0.5% of mid
+    crypto_max_spread_bps: float = Field(20.0, gt=0)          # D113: hard reject above 20 bps (was 10)
+    crypto_min_depth_usd_05: float = Field(50_000, ge=0)        # score scale; D113: not a scanner reject
     stock_strategies: dict[str, StrategyToggle] = {}
     crypto_strategies: dict[str, StrategyToggle] = {}
     cap_target_by_resistance: bool = True   # D96: scalp overlay may disable; nearby resistance was collapsing net R:R

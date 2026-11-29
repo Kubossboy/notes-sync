@@ -203,8 +203,7 @@ def liquidity_assessment(ctx: StrategyContext, settings: Settings, spread_bps: f
         out.update({"spread_bps": round(sp, 3), "bid_depth_05_usd": round(b), "ask_depth_05_usd": round(a)})
         if sp > sc.crypto_max_spread_bps:
             out["problems"].append(f"spread {sp:.1f} bps > {sc.crypto_max_spread_bps}")
-        if min(b, a) < sc.crypto_min_depth_usd_05:
-            out["problems"].append(f"depth within 0.5% {min(b, a):,.0f} USD < {sc.crypto_min_depth_usd_05:,.0f}")
+        # D113: thin depth is scored, not rejected; the Risk Engine shrinks to the D106/D107 cap.
         depth_score = _clamp(min(b, a) / (sc.crypto_min_depth_usd_05 * 10) * 100) if sc.crypto_min_depth_usd_05 else 100
         out["score"] = (_clamp(100 - sp / sc.crypto_max_spread_bps * 100) + depth_score) / 2
     return out

@@ -688,3 +688,21 @@ Rule: a strategy is enabled in a regime only if that cell is positive both IS an
 - **Reverse:** restore the `if now is None and ...` guard (not recommended; news would go
   stale again whenever a clock is passed in).
 - **Tests:** `tests/test_d112.py`.
+
+## D113 — min score 60; scanner does not reject thin depth (2026-11-29)
+- **Request:** after the D112 diagnosis of zero main-ledger trades, Kubiqq approved two
+  production-config changes (nothing else: resistance cap, R:R floor, stocks watch-only,
+  and the D109/D110 fee window stay as they are).
+- **Min score:** `scoring.min_score_to_trade` in `config/default.yaml` (and the matching
+  pydantic default) is 60, the old spec floor (was 70). With news weight 40 % and a typical
+  quant score of 50, a no-news technical crypto setup tops out at 68.5, so 70 was
+  unreachable. Forward-test min score was already 60 and is unchanged.
+- **Scanner liquidity:** a crypto book thinner than `crypto_min_depth_usd_05` ($50k within
+  0.5%) is no longer a scanner reject. The depth figure still lowers the liquidity
+  component score. The Risk Engine keeps the D106/D107 size shrink (Bybit book-walk +
+  0.05% of 24h turnover, else 1% of bar volume). The hard spread cap is 20 bps (was 10);
+  a missing order book is still rejected.
+- **Reverse:** set `scoring.min_score_to_trade` back to 70 and `scanner.crypto_max_spread_bps`
+  back to 10, and restore the depth-below-$50k append in `liquidity_assessment`.
+- **Tests:** `tests/test_d113.py`, plus updated expectations in `tests/test_config.py`,
+  `tests/test_d110.py`, `tests/test_strategies.py`, `tests/test_trade_management.py`.

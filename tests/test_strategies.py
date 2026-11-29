@@ -204,4 +204,7 @@ def test_component_scores_and_liquidity():
     assert comps["news"] is None and comps["quant"] is None
     assert all(0 <= comps[k] <= 100 for k in ("technical", "momentum_volume", "liquidity"))
     thin = ctx_for(uptrend_then_breakout(), book=book(1e3, 1e3))
-    assert liquidity_assessment(thin, SET, None)["problems"]
+    liq = liquidity_assessment(thin, SET, None)
+    assert not any("depth within" in p for p in liq["problems"])   # D113: not a scanner reject
+    assert liq["score"] is not None and liq["score"] < 50
+    assert liquidity_assessment(ctx_for(uptrend_then_breakout(), book=None), SET, None)["problems"] == ["no order book"]

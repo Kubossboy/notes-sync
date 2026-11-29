@@ -79,7 +79,7 @@ def test_forward_test_entry_gates_loosened_but_others_not(env):
     sid = add_signal(env.db, strategy="news_momentum", validation_status="forward_test", score=62.0, target=103.0)
     d = env.risk.evaluate(proposal(env.db, sid), q(), NOW)
     assert d.approved, d.reason                                       # score 62 >= 60, net R:R ~1.7 >= 1.5
-    sid2 = add_signal(env.db, symbol="ETH-USD", score=62.0, target=103.0)    # validated strategy: old gates (70 / 2.0)
+    sid2 = add_signal(env.db, symbol="ETH-USD", score=55.0, target=103.0)    # validated strategy: main min score 60 (D113)
     d2 = env.risk.evaluate(proposal(env.db, sid2), q(), NOW)
     assert not d2.approved and "score_threshold" in d2.reason
-    assert env.s.risk.min_reward_risk == 2.0 and env.s.scoring.min_score_to_trade == 70
+    assert env.s.risk.min_reward_risk == 2.0 and env.s.scoring.min_score_to_trade == 60

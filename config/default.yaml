@@ -77,7 +77,7 @@ risk:
   lev_max_daily_loss_pct: 9.0
 
 scoring:
-  min_score_to_trade: 70
+  min_score_to_trade: 60   # D113: was 70
   weights:                 # hypotheses, NOT validated. Must sum to 1.0. News-driven reweight (DECISIONS D77)
     technical: 0.10        # was 0.25 - technicals only confirm the entry
     momentum_volume: 0.10  # was 0.20
@@ -124,8 +124,8 @@ scanner:
   signal_ttl_bars: 3
   stock_min_avg_dollar_volume: 2000000
   stock_min_price: 5.0
-  crypto_max_spread_bps: 10.0
-  crypto_min_depth_usd_05: 50000
+  crypto_max_spread_bps: 20.0   # D113: hard reject above this; was 10. Below this, Risk Engine sizes the order
+  crypto_min_depth_usd_05: 50000  # D113: liquidity-score scale only, not a scanner reject (D106/D107 shrinks size)
   # All parameters are initial hypotheses, NOT validated (validation = milestone 6).
   stock_strategies:
     opening_range_breakout: {enabled: true, params: {or_minutes: 15, max_minutes_after_open: 120, min_rvol: 1.5}}

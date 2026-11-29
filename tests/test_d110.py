@@ -93,9 +93,10 @@ def test_cost_bps_and_risk_rr_drop_slip_and_spread(settings):
     assert z_bare.rr_net == pytest.approx(z_on.rr_net)
 
 
-def test_sky_rr_without_slip_or_fees_clears_floor_but_depth_still_applies(settings):
+def test_sky_rr_without_slip_or_fees_clears_floor(settings):
     """Same 18:32/18:34 SKY levels: with all costs off, net R:R equals gross and clears 1.2.
-    Depth / spread safety rejects are unchanged (they are not cost terms)."""
+    A missing book is still a scanner reject (not a cost term). Depth / 10 bps spread
+    are no longer scanner rejects (D113); the hard spread cap is 20 bps."""
     s = _s(settings)
     entry, stop, target = 0.04927, 0.04846741521790635, 0.050305
     bps = cost_bps_per_side(s, C, 10.153, at=INSIDE)
@@ -110,8 +111,9 @@ def test_sky_rr_without_slip_or_fees_clears_floor_but_depth_still_applies(settin
     df = pd.DataFrame([{"open": mid, "high": mid, "low": mid, "close": mid, "volume": 1.0}])
     ctx = StrategyContext("SKY-USD", C, "15m", df, book=book)
     liq = liquidity_assessment(ctx, s, book.spread_bps)
-    assert any(p.startswith("spread ") for p in liq["problems"])
-    assert any(p.startswith("depth within 0.5%") for p in liq["problems"])
+    assert liq["problems"] == []          # 14 bps and $3k depth pass the scanner after D113
+    none = StrategyContext("SKY-USD", C, "15m", df, book=None)
+    assert "no order book" in liquidity_assessment(none, s, None)["problems"]
 
 
 def test_order_cap_still_applies_during_window(settings):
