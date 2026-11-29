@@ -706,3 +706,41 @@ Rule: a strategy is enabled in a regime only if that cell is positive both IS an
   back to 10, and restore the depth-below-$50k append in `liquidity_assessment`.
 - **Tests:** `tests/test_d113.py`, plus updated expectations in `tests/test_config.py`,
   `tests/test_d110.py`, `tests/test_strategies.py`, `tests/test_trade_management.py`.
+
+## D114 — paper backfill of setups missed since Sat 18:46 (2026-11-29)
+- **Request:** Kubiqq asked to "spočítej všechno" — apply the counterfactual paper
+  backfill to the live paper ledger so the dashboard shows P&L, the equity curve and
+  stats. Not a live broker order. Window is every setup since Sat 28.11 18:46 Prague
+  that was killed only by the D109 news-ingest bug, plus those the D113 rules
+  (min score 60, scanner no longer rejects thin depth, hard spread cap 20 bps) would
+  have passed.
+- **What was written:** five `sr_breakout` paper trades (all news-bug incompletes that
+  cleared min score 60 and eligibility at signal time). Zero depth/spread-only names
+  also cleared min score 60 (best leftover was SEI `liquidity_change` at 57.83).
+  Four more Sunday 19:35 setups (SOL, XRP, ZEC, NEAR) were blocked by the max-2
+  position cap and were not written as trades. Daily 9% stop was not hit.
+- **Simulation:** recorded entry/stop/target; exits on subsequent complete 15m
+  Coinbase bars (stop before target in the same bar); D108 sizing (3% risk, max 2,
+  9% daily stop, shrink to known 0.5% book depth); D99 adaptive leverage (not naive
+  100x — ZEC ~32x so the ATR stop sits before liquidation). Fees and slippage waived
+  in the ledger (D109/D110 window until Mon 30.11 18:00 Prague). A with-costs shadow
+  (5.5 bps taker + 3 bps slip each side) is recorded only in the D114 event/report,
+  not in position P&L.
+- **Results (window rules):** HYPE-USD TP +1.333R +$55.79; ZEC-USD SL −1.000R −$41.84;
+  BTC-USD SL −1.000R −$42.26; ETH-USD SL −1.000R −$42.26; ZEC-USD SL −1.000R −$40.99.
+  Realized −$111.57 (1 win / 4 losses, avg −0.533R). Equity $1,394.80 → $1,283.22.
+  With-costs shadow −$148.38. Sunday (`America/New_York`) day-start equity stays
+  $1,394.80. Equity-cycle snapshots from the first fill onward were updated in place
+  so the dashboard curve follows the path (the snapshots table is append-only for
+  DELETE; existing cycle rows were corrected, then a final "D114 backfill complete"
+  snapshot was appended). Rows are labeled `reason=D114 backfill` / order reasons /
+  `system_events.event_type=d114_backfill`.
+- **Honesty:** this is a counterfactual paper backfill, not something the live loop
+  actually traded at the time. `sr_breakout` was later demoted (Sun 20:28 Prague,
+  shadow PF 0.65). Exits are 15m resolution. The live loop was paused only long
+  enough to land this commit on `state` (chained run cancelled before ledger restore)
+  and then restarted so the dashboard republishes.
+- **Reverse:** these five closed paper positions and their fills stay in the append-only
+  ledger; do not delete them. A later correction would be a new dated system event,
+  not a rewrite of fills.
+
