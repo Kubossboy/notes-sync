@@ -15,6 +15,7 @@ import pandas as pd
 
 from app.config import PROJECT_ROOT
 from app.learning import params as LP
+from app.learning.exclude import NOT_D114_SQL
 
 # ------------------------------------------------------------------ shared
 def stats(rs: list[float]) -> dict:
@@ -177,7 +178,7 @@ CRYPTO_GROUP = "crypto"
 
 def live_r(db, group: str, after: str | None = None, before: str | None = None, last: int | None = None) -> list[float]:
     cond = "asset_class='stock' AND strategy='rsi2_swing'" if group == "rsi2_swing" else "asset_class='crypto'"
-    sql = f"SELECT r_multiple FROM positions WHERE status='closed' AND r_multiple IS NOT NULL AND {cond}"
+    sql = f"SELECT r_multiple FROM positions WHERE status='closed' AND r_multiple IS NOT NULL AND {cond} AND ({NOT_D114_SQL})"
     args: list = []
     if after:
         sql += " AND closed_ts >= ?"; args.append(after)

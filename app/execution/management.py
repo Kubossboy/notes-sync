@@ -16,7 +16,10 @@ All decisions use COMPLETE 15m bars (ATR14 / EMA / RSI) plus the live price; R =
      or momentum reversal (last 2 complete closes < EMA20 and RSI14 < 40)
    * while losing: ONLY a hard negative catalyst for the symbol published after entry
    * session end / time stop: unchanged simulator rules (stock EOD flatten, crypto max hold)
-4. Never adds, never averages down (quantity is immutable in the DB).
+4. D116: once open profit reaches +1.0 R, take 50 % off at the +1 R limit (maker, same as the target).
+   The remainder keeps the original target and the existing D92 stop rules (breakeven still at +1.0 R;
+   earlier 0.5 / 0.75 R breakeven levels lost expectancy on the shadow book). Quantity may only decrease.
+5. Never adds, never averages down (DB trigger forbids raising quantity).
 """
 from __future__ import annotations
 
@@ -47,6 +50,9 @@ class Rules:
     news_hours: float = 2.0
     news_turn: float = -0.25
     news_strong: float = -0.5
+    partial_enabled: bool = True
+    partial_tp_r: float = 1.0
+    partial_frac: float = 0.5
 
 
 RULES = Rules()
@@ -54,10 +60,11 @@ RULES = Rules()
 
 @dataclass
 class Action:
-    kind: str          # stop | target | exit
+    kind: str          # stop | target | exit | partial
     rule: str
     new: float | None
     reason: str
+    qty: float | None = None
 
 
 def symbol_news(db, symbol: str, since: datetime, now: datetime) -> dict:
@@ -105,6 +112,12 @@ def decide(pos: dict, bars15, price: float, news: dict, costs: CostModel, now: d
                        + ("; ".join(hard[:2]) if hard else f"mean sentiment {news['mean']:.2f} over {news['n']} items"))]
     if net_now <= 0 and hard:
         return [Action("exit", "hard_negative_catalyst", None, f"losing {r_now:+.2f} R; hard negative catalyst: {hard[0]}")]
+    already = float(pos.get("partial_qty") or 0)
+    if RULES.partial_enabled and already <= 0 and r_now >= RULES.partial_tp_r and qty > 0:
+        portion = qty * RULES.partial_frac
+        level = entry + RULES.partial_tp_r * r_unit
+        out.append(Action("partial", "partial_tp", level, f"+{r_now:.2f} R >= {RULES.partial_tp_r} R: take "
+                          f"{RULES.partial_frac:.0%} off at {level:.6g}", qty=portion))
     if len(df) < 20:
         return out
     a = atr(df, 14)
@@ -167,13 +180,15 @@ class TradeManager:
         self.costs = CostModel(settings)
 
     def _log(self, ledger, pos, act: Action, old, price, r_now, alpaca=None, now=None):
+        kind = "exit" if act.kind == "partial" else act.kind  # D116: check constraint is stop|target|exit
         self.db.insert("trade_adjustments", {
-            "ts": now.isoformat(), "ledger": ledger, "position_id": pos["id"], "symbol": pos["symbol"], "kind": act.kind,
+            "ts": now.isoformat(), "ledger": ledger, "position_id": pos["id"], "symbol": pos["symbol"], "kind": kind,
             "rule": act.rule, "old_value": old, "new_value": act.new, "price": price, "r_now": round(r_now, 4),
             "reason": act.reason, "alpaca_json": json.dumps(alpaca) if alpaca is not None else None})
 
-    def apply(self, ledger: str, pos: dict, bars15, price: float, now: datetime, close_fn) -> list[dict]:
-        """close_fn(pos, reason) closes the position on its ledger and returns a result dict."""
+    def apply(self, ledger: str, pos: dict, bars15, price: float, now: datetime, close_fn,
+              partial_fn=None) -> list[dict]:
+        """close_fn(pos, reason) closes the position. partial_fn(pos, qty, level, now) takes a partial."""
         table = "positions" if ledger == "main" else "shadow_positions"
         p = dict(pos)
         p["entry_fee"] = pos.get("entry_fee_usd") if ledger == "shadow" else pos["fees_usd"]
@@ -189,6 +204,19 @@ class TradeManager:
                 self._log(ledger, pos, a, None, price, r_now, al, now)
                 out.append({"kind": "exit", "rule": a.rule, "reason": a.reason, **(res or {})})
                 break
+            if a.kind == "partial":
+                if partial_fn is None or not a.qty:
+                    continue
+                res = partial_fn(pos, a.qty, a.new, now)
+                al = res.pop("_alpaca", None) if isinstance(res, dict) else None
+                self._log(ledger, pos, a, pos["quantity"], price, r_now, al, now)
+                out.append({"kind": "partial", "rule": a.rule, "reason": a.reason, **(res or {})})
+                # refresh qty so a later stop tighten in this cycle uses the remainder
+                pos = dict(pos)
+                if res and res.get("quantity") is not None:
+                    pos["quantity"] = res["quantity"]
+                    pos["partial_qty"] = res.get("partial_qty") or a.qty
+                continue
             col = "stop_loss" if a.kind == "stop" else "take_profit"
             old = pos[col]
             self.db.conn.execute(f"UPDATE {table} SET {col}=? WHERE id=? AND status='open'", (a.new, pos["id"]))

@@ -73,7 +73,8 @@ class PaperSimulator:
                     "unrealized_pnl_usd": -fee, "status": "open", "entry_order_id": oid,
                     "gross_fees_usd": gross, "fees_waived": int(waived),
                     "gross_slippage_usd": slip_gr, "slippage_waived": slip_waived,
-                    "signal_id": p.signal_id, "planned_risk_usd": d.planned_risk_usd, "initial_stop": p.stop, "initial_target": p.target,
+                    "signal_id": p.signal_id, "planned_risk_usd": d.planned_risk_usd, "original_planned_risk_usd": d.planned_risk_usd,
+                    "original_quantity": qty, "initial_stop": p.stop, "initial_target": p.target,
                     "leverage": p.leverage, "margin_usd": notional / p.leverage,
                     "liquidation_price": liq_price(fill.price, p.leverage, self.s.execution.maintenance_margin_pct),
                     "mark_price": fill.price, "mark_ts": ts, "mfe_price": fill.price, "mae_price": fill.price,
@@ -129,15 +130,18 @@ class PaperSimulator:
             fees = pos["fees_usd"] + fee
             keys = pos.keys() if hasattr(pos, "keys") else pos
             entry_gross = pos["gross_fees_usd"] if "gross_fees_usd" in keys and pos["gross_fees_usd"] is not None else pos["fees_usd"]
-            gross_fees = entry_gross + gross
+            gross_fees = (entry_gross or 0) + gross
             prior_waived = int(pos["fees_waived"] or 0) if "fees_waived" in keys else 0
             waived_pos = prior_waived or int(waived)
             entry_gslip = pos["gross_slippage_usd"] if "gross_slippage_usd" in keys and pos["gross_slippage_usd"] is not None else (pos["slippage_usd"] or 0.0)
             gross_slip = entry_gslip + slip_gr
             prior_sw = int(pos["slippage_waived"] or 0) if "slippage_waived" in keys else 0
             slip_waived_pos = prior_sw or slip_waived
-            pnl = (fill.price - pos["entry_price"]) * qty - fees
-            r_mult = pnl / pos["planned_risk_usd"] if pos["planned_risk_usd"] else None
+            rem_pnl = (fill.price - pos["entry_price"]) * qty - fees
+            already = float(pos["realized_partial_usd"] or 0) if "realized_partial_usd" in keys else 0.0
+            pnl = rem_pnl + already
+            risk = pos["original_planned_risk_usd"] if "original_planned_risk_usd" in keys and pos["original_planned_risk_usd"] else pos["planned_risk_usd"]
+            r_mult = pnl / risk if risk else None
             self.db.conn.execute(
                 "UPDATE positions SET status='closed', closed_ts=?, exit_price=?, fees_usd=?, slippage_usd=?, "
                 "realized_pnl_usd=?, unrealized_pnl_usd=0, exit_reason=?, exit_order_id=?, r_multiple=?, "
@@ -165,7 +169,67 @@ class PaperSimulator:
         return {"position_id": pos["id"], "reason": reason, "exit_price": fill.price, "pnl": round(pnl, 6),
                 "r_multiple": r_mult, "assumption": fill.assumption}
 
-    # ------------------------------------------------------------------ management
+
+    def close_partial(self, pos: dict, qty: float, level: float, now: datetime) -> dict:
+        """D116: realize qty at the +1 R limit (maker TP fill); leave the remainder open. Never increases size."""
+        ac = AssetClass(pos["asset_class"])
+        qty = min(float(qty), float(pos["quantity"]))
+        if qty <= 0 or qty >= float(pos["quantity"]):
+            return {"status": "open", "skipped": "invalid partial qty"}
+        fill = self.costs.target_fill(ac, level, level, at=now)
+        fee, gross, waived = self.costs.fee_charge(qty * fill.price, ac, True, at=now)
+        fee_note = (f"fee 0bps (waived, would be {self.costs.raw_fee_bps(ac, True)}bps / ${gross:.4f})"
+                    if waived else f"fee {self.costs.fee_bps(ac, True, at=now)}bps")
+        ts = now.isoformat()
+        coid = f"atlas-partial-pos{pos['id']}-{ts}"
+        orig_qty = float(pos.get("original_quantity") or pos["quantity"])
+        rem = float(pos["quantity"]) - qty
+        entry_fees = float(pos["fees_usd"] or 0)
+        alloc = entry_fees * (qty / float(pos["quantity"])) if pos["quantity"] else 0.0
+        pnl = (fill.price - pos["entry_price"]) * qty - alloc - fee
+        slip_ch = fill.slippage_per_unit * qty
+        slip_gr = fill.gross_slippage_per_unit * qty
+        slip_waived = int(self.costs.slippage_off(now))
+        keys = pos.keys() if hasattr(pos, "keys") else pos
+        entry_gross = pos["gross_fees_usd"] if "gross_fees_usd" in keys and pos["gross_fees_usd"] is not None else entry_fees
+        rem_gross = (entry_gross or 0) * (rem / float(pos["quantity"])) if pos["quantity"] else 0.0
+        prior_partial = float(pos["realized_partial_usd"] or 0) if "realized_partial_usd" in keys else 0.0
+        prior_pq = float(pos["partial_qty"] or 0) if "partial_qty" in keys else 0.0
+        orig_risk = pos["original_planned_risk_usd"] if "original_planned_risk_usd" in keys and pos["original_planned_risk_usd"] else pos["planned_risk_usd"]
+        rem_risk = (orig_risk or 0) * (rem / orig_qty) if orig_qty else pos["planned_risk_usd"]
+        rem_margin = None
+        if (pos.get("margin_usd") or 0) and pos["quantity"]:
+            rem_margin = pos["margin_usd"] * (rem / float(pos["quantity"]))
+        with self.db.transaction():
+            oid = self.db.insert("order_requests", {
+                "ts": ts, "client_order_id": coid, "signal_id": pos["signal_id"], "symbol": pos["symbol"],
+                "asset_class": ac.value, "side": "sell", "order_type": "limit", "quantity": qty,
+                "stop_loss": pos["stop_loss"], "take_profit": pos["take_profit"],
+                "position_size_usd": qty * fill.price, "execution_mode": "paper", "provider": PROVIDER,
+                "status": "submitted", "purpose": "exit", "position_id": pos["id"],
+                "reference_price": fill.reference, "reason": "partial_tp"})
+            self.db.insert("simulated_fills", {
+                "ts": ts, "order_id": oid, "fill_price": fill.price, "quantity": qty, "fee_usd": fee,
+                "slippage_usd": slip_ch, "reference_price": fill.reference,
+                "assumptions": fill.assumption + f"; {fee_note}; D116 partial 50% at +1R",
+                "gross_fee_usd": gross, "fees_waived": int(waived),
+                "gross_slippage_usd": slip_gr, "slippage_waived": slip_waived})
+            self.db.conn.execute(
+                "UPDATE positions SET quantity=?, fees_usd=?, gross_fees_usd=?, realized_partial_usd=?, "
+                "partial_qty=?, partial_ts=?, planned_risk_usd=?, original_quantity=COALESCE(original_quantity, ?), "
+                "original_planned_risk_usd=COALESCE(original_planned_risk_usd, ?), margin_usd=COALESCE(?, margin_usd) "
+                "WHERE id=? AND status='open' AND quantity>=?",
+                (rem, round(entry_fees - alloc, 8), rem_gross, round(prior_partial + pnl, 8),
+                 prior_pq + qty, ts, rem_risk, orig_qty, orig_risk, rem_margin, pos["id"], qty))
+            self.db.conn.execute("UPDATE order_requests SET status='filled', filled_ts=?, avg_fill_price=? WHERE id=?",
+                                 (ts, fill.price, oid))
+        self.db.log_event("paper_partial", "execution",
+                          f"{pos['symbol']} partial_tp {qty:g} @ {fill.price:.6g} pnl ${pnl:.4f}; "
+                          f"{rem:g} remains", "info" if pnl >= 0 else "warning")
+        return {"position_id": pos["id"], "reason": "partial_tp", "exit_price": fill.price, "qty": qty,
+                "quantity": rem, "partial_qty": prior_pq + qty, "pnl": round(pnl, 6), "status": "open",
+                "assumption": fill.assumption}
+
     def manage_position(self, pos: dict, bars: list[Candle], now: datetime,
                         quote: MarketQuote | None = None) -> dict:
         """Walk bars that started after the entry (incl. the forming bar's range so far):

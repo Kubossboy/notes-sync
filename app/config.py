@@ -278,10 +278,13 @@ class ValidationSection(_Strict):
     # D96: when True (scalp overlay only), failed/unavailable strategies may paper-trade on the internal ledger
     paper_trade_unvalidated: bool = False
     shadow_enabled: bool = True
-    shadow_min_trades: int = Field(30, ge=30)            # promotion needs >= 30 closed shadow trades
-    shadow_window: int = Field(30, ge=30)                # rolling window for promotion / demotion stats
-    shadow_promote_pf: float = Field(1.3, ge=1.3)        # promotion: PF >= 1.3, expectancy > 0 after costs
-    shadow_demote_pf: float = Field(1.0, ge=1.0)         # demotion: rolling PF < 1.0 -> back to shadow
+    # D115: unified live gate (tightens D91; closes the D96 paper_trade_unvalidated bypass).
+    # Main-ledger auto entries require rolling last N>=20 shadow trades with PF > 1.1 and avg R > 0.
+    # Losers stay shadow-only and are re-promoted automatically when the window recovers.
+    shadow_min_trades: int = Field(20, ge=20)
+    shadow_window: int = Field(20, ge=20)
+    shadow_promote_pf: float = Field(1.1, ge=1.1)        # promotion: PF > 1.1, expectancy > 0 after costs
+    shadow_demote_pf: float = Field(1.1, ge=1.0)         # demotion: rolling PF <= 1.1 or avg R <= 0
 
 
 class HttpSection(_Strict):

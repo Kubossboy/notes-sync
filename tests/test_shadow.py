@@ -53,15 +53,15 @@ def test_failed_strategy_trades_in_shadow_only_never_touches_portfolio_or_alpaca
     assert env.db.conn.execute("SELECT COUNT(*) FROM positions").fetchone()[0] == 0
 
 
-def test_promotion_needs_30_trades_pf_and_expectancy_then_demotion(env):
+def test_promotion_needs_20_trades_pf_and_expectancy_then_demotion(env):
     sh = ShadowEngine(env.s, env.db)
-    for i in range(29):
+    for i in range(19):
         _fake_trade(env.db, "vwap_reclaim", 5.0 if i % 2 else -2.5, i)
-    assert sh.evaluate(NOW) == [] and sh.status("vwap_reclaim", "crypto") == "shadow"         # 29 < 30
-    _fake_trade(env.db, "vwap_reclaim", 5.0, 29)
+    assert sh.evaluate(NOW) == [] and sh.status("vwap_reclaim", "crypto") == "shadow"         # 19 < 20
+    _fake_trade(env.db, "vwap_reclaim", 5.0, 19)
     ch = sh.evaluate(NOW)
     assert ch and ch[0]["to"] == "eligible" and sh.status("vwap_reclaim", "crypto") == "eligible"
-    for i in range(30, 52):
+    for i in range(20, 40):
         _fake_trade(env.db, "vwap_reclaim", -2.5 if i % 4 else 2.0, i)                        # edge disappears
     ch = sh.evaluate(NOW)
     assert ch and ch[0]["to"] == "shadow"
@@ -73,16 +73,17 @@ def test_promotion_needs_30_trades_pf_and_expectancy_then_demotion(env):
 
 def test_no_promotion_on_low_pf_or_large_drawdown(env):
     sh = ShadowEngine(env.s, env.db)
-    for i in range(40):
-        _fake_trade(env.db, "rsi_mean_reversion", 3.0 if i % 2 else -2.5, i)                 # PF 1.2 < 1.3
+    for i in range(20):
+        _fake_trade(env.db, "rsi_mean_reversion", 2.6 if i % 2 else -2.5, i)                 # PF 1.04, not > 1.1
     assert sh.evaluate(NOW) == []
+    assert sh.live_ok("rsi_mean_reversion", "crypto") is False
     assert window_stats([{"pnl_usd": -60, "r_multiple": -24}])["max_drawdown_usd"] == 60
 
 
 def test_promoted_strategy_passes_validation_gate_but_not_hard_limits(env):
     from tests.test_risk_execution import proposal
     sh = ShadowEngine(env.s, env.db)
-    for i in range(30):
+    for i in range(20):
         _fake_trade(env.db, "momentum_breakout", 5.0 if i % 2 else -2.5, i)
     sh.evaluate(NOW)
     sid = add_signal(env.db, strategy="momentum_breakout", validation_status="shadow_promoted", score=76.0)
@@ -102,7 +103,7 @@ def test_dashboard_shows_shadow_section(settings):
     d.close()
     from app.dashboard.server import render
     page = render(collect(settings, settings.db_path, NOW))
-    assert "Strategie (stínový test)" in page and "0 / 30" in page and "No parameter tuning" in page
+    assert "Strategie (stínový test)" in page and "0 / 20" in page and "No parameter tuning" in page
 
 
 def test_shadow_errors_never_break_a_trading_cycle(env, monkeypatch):

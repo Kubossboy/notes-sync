@@ -744,3 +744,92 @@ Rule: a strategy is enabled in a regime only if that cell is positive both IS an
   ledger; do not delete them. A later correction would be a new dated system event,
   not a rewrite of fills.
 
+## D115 — main ledger only trades strategies with a proven positive shadow record (2026-11-29)
+- **Request:** Kubiqq approved strategy gating (point 1): the main account should trade only
+  strategies with a proven positive shadow record; losers stay shadow-only and are re-promoted
+  automatically when the record improves. Ship only if it improves expectancy without killing
+  trade count entirely. Unify with existing D91/D104 rather than adding a third status system.
+  Exclude D114 backfill rows from stats.
+- **Unification:** D91 promotion/demotion is now the single live gate. Defaults (and lower
+  bounds) move from 30 trades / PF 1.3 / demote at PF < 1.0 to: promote when the last 20
+  closed shadow trades have PF > 1.1, expectancy > 0 R after costs, and max DD still <= 5%
+  of starting equity; demote when that window's PF <= 1.1 **or** avg R <= 0. `live_ok()` is
+  re-read at risk time from the shadow book (not the status log alone). D104 pause / half-size
+  / resume on the main ledger is unchanged, except it now ignores D114 backfill rows (identified
+  by `simulated_fills.assumptions` / `risk_evaluations.reason` containing "D114 backfill";
+  `system_events.event_type=d114_backfill`). Weekly auto-revert uses the same exclusion.
+- **D96 hole closed:** `paper_trade_unvalidated` (scalp overlay) no longer grants main-ledger
+  entries to unvalidated strategies. They only get `shadow_promoted` when `live_ok()` is true.
+  Configured forward-test strategies (`news_momentum`, D93) still have their own paper-test
+  path. Backtest-`validated` strategies are unchanged. Manual trades can still waive the check.
+- **Walk-forward on the shadow book** (492 closed trades, gate judged only on trades closed
+  before each entry; D114 is main-ledger only and was not in this sample):
+  - All strategies (ungated, recorded): n=492, PF 0.786, avg R −0.154, max DD $898.55.
+  - All strategies (fees+slippage forced on): n=492, PF 0.611, avg R −0.192, max DD $1,128.55.
+  - D91 eligible-at-entry as actually logged: n=87, PF 0.804, avg R −0.071 (fees-on: PF 0.594,
+    avg R −0.161, max DD $615).
+  - **D115 gate 20 / PF>1.1 / avg R>0 (shipped):** n=109, PF 0.850, avg R −0.046, max DD $503.68
+    (fees-on: n=103, PF 0.676, avg R −0.110, max DD $571). Better PF, avg R and drawdown than
+    ungated and than D91-at-entry; trade count drops but is not killed.
+  - Alternatives tried: 20 / PF>1.0 (n=117, slightly more trades, slightly worse fees-on
+    expectancy); 20 / PF>1.2 and 30 / PF>1.1 were no better.
+  - Snapshot now (fees-on last 20): only crypto `volume_expansion` is live (PF 1.69, avg R
+    +0.10). `sr_breakout`, `momentum_breakout` and `liquidity_change` fail the gate (as does
+    `volatility_expansion` on the last 20). A "only volume_expansion, always" oracle on all
+    36 of its shadow trades is still the unique clearly positive bucket (PF 1.76 / +0.22 R
+    recorded; fees-on PF 1.52 / +0.20 R).
+- **Honesty:** the rolling gate still lags; walk-forward expectancy is improved but still
+  slightly negative because strategies that *looked* good for 20 trades (including
+  `sr_breakout`) later deteriorated. D114's five `sr_breakout` paper trades would have
+  *passed* this gate at their open (shadow PF was 1.53–3.06) — they are excluded from
+  learning stats but remain in the equity ledger.
+- **Dashboard:** strategy cards show Live vs Shadow, window PF and avg R. Copy describes
+  the D115 gate.
+- **Tests:** `tests/test_d115.py`, plus updated D91 tests in `tests/test_shadow.py`.
+- **Reverse:** restore `shadow_min_trades` / `shadow_window` / `shadow_promote_pf` /
+  `shadow_demote_pf` to 30 / 30 / 1.3 / 1.0 and the D96 `paper_trade_unvalidated` →
+  `forward_test` branch in `app/quant/engine.py`.
+
+## D116 — 50% partial take-profit at +1 R; breakeven stays at +1.0 R (2026-11-29)
+- **Request:** Kubiqq approved smarter exits (point 2): move the stop to breakeven once
+  price reaches +0.5 R (test 0.5 vs 0.75 vs 1.0 R), optional partial take-profit (e.g. 50%
+  at +1 R, rest at the target / trail). Compare vs the current fixed stop/target on history,
+  including with fees+slippage on (the test-window waiver ends Mon 30.11 18:00 Prague). Ship
+  only the variant that improves expectancy (avg R, PF, drawdown) without killing trade count.
+- **Backtest:** 367 shadow trades opened at/after 2026-11-26 22:00 UTC with a complete 15m
+  path in the candle cache. Replayed from the initial stop/target with fees+slippage forced
+  on (timestamp after the waiver). Intrabar: if stop and target both touch, the stop wins
+  (same as the simulator). Crypto max hold = 2 h (scalp profile). Existing D92 fade /
+  resistance / news exits were *not* re-applied in the replay, so this isolates BE / trail /
+  partial.
+  - Fixed SL/TP only: n=367, PF 0.831, avg R −0.037, max DD $1,759.
+  - BE @ 0.50 R, trail @ 1.00 R: PF 0.535, avg R −0.084, max DD $1,344 — worse.
+  - BE @ 0.75 R, trail @ 1.25 R: PF 0.581, avg R −0.094, max DD $1,384 — worse.
+  - BE @ 1.00 R, trail @ 1.50 R (current D92): PF 0.608, avg R −0.088, max DD $1,437 — worst
+    of the "no partial" set after fixed, and worse than fixed on expectancy.
+  - BE @ 1.00 R + 50% at +1 R: PF 0.753, avg R −0.023, max DD $1,256 — better than current
+    D92 on avg R, PF and drawdown.
+  - **Fixed SL/TP + 50% at +1 R (best expectancy):** PF 0.858, avg R +0.003, max DD $1,418.
+    The only replay with non-negative avg R. Same trade count (exits change, entries do not).
+  The D115-gated subset (n=103) ranked the same: earlier BE hurt; partial helped; fixed +
+  50% at +1 R had the best PnL / drawdown compromise (avg R −0.110, PF 0.822, DD $671 vs
+  current D92 replay avg R −0.251, PF 0.515, DD $754).
+- **What shipped:** take 50% off at +1 R (maker limit, same fill as the take-profit), once
+  per position, remainder keeps the original target and the existing D92 stop rules.
+  **Breakeven stays at +1.0 R** (and the trail at +1.5 R). 0.5 R and 0.75 R lost the test,
+  so they were not shipped. D92 BE was left in place rather than removed: disabling it plus
+  partial was slightly better in this isolated replay, but the live loop also runs D92's
+  other exit rules, and removing an existing stop-to-entry rule was not required to get a
+  clear improvement (partial + current BE already beats current D92 on avg R, PF and DD).
+- **Implementation:** quantity may only decrease (DB trigger; adding / averaging is still
+  forbidden). Partial PnL is booked on the open row (`realized_partial_usd`) and included
+  in the ledger's realized total and in the final close's R (vs original planned risk).
+  Same code path on the shadow ledger. Alpaca PAPER is not reduced on the partial (crypto
+  / fractional entries have no live legs; the internal ledger stays the source of truth
+  and the final close still mirrors a flatten).
+- **Dashboard:** open positions show "Took 50% at +1R" and "Stop moved to entry" when those
+  adjustments apply.
+- **Tests:** `tests/test_d116.py`, plus the quantity-decrease case in
+  `tests/test_trade_management.py`.
+- **Reverse:** set `Rules.partial_enabled = False` (or remove the partial action) and
+  restore `trg_pos_no_adding` to reject any quantity change.

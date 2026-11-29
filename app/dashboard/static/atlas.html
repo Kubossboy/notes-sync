@@ -274,7 +274,7 @@ td.r{min-width:0;color:var(--mut)}
  body[data-tab="home"] #card-ovtr{display:block;grid-area:closed;min-height:0;overflow:auto}
  body[data-tab="home"] #ov-tr .cards2{grid-template-columns:repeat(3,minmax(0,1fr))}
  body[data-tab="home"] .desk-learn{display:flex;flex-direction:column;gap:14px;grid-area:learn;min-height:0;height:100%;overflow:auto}
- body[data-tab="home"] #card-learn,body[data-tab="home"] #card-nsum{display:block;flex:0 0 auto}
+ body[data-tab="home"] #card-learn,body[data-tab="home"] #card-nsum,body[data-tab="home"] #card-strats{display:block;flex:0 0 auto}
  body[data-tab="home"] .hero .big{font-size:40px}
  body[data-tab="home"] #eq{min-height:118px}
 }
@@ -351,6 +351,8 @@ td.r{min-width:0;color:var(--mut)}
 <section class="card" id="card-runs"><h2>Last bot runs <span class="k">tap a run for details</span></h2><div id="runs"></div></section>
 
 <div class="desk-learn">
+<section class="card" id="card-strats"><h2>Strategies <span class="k">live vs shadow</span></h2><div id="strats"></div></section>
+
 <section class="card" id="card-learn"><h2>Learning <span class="k">the bot reviews its own trades</span></h2><div id="learn"></div></section>
 
 <section class="card" id="card-nsum"><h2>News summary <span class="k" id="ns-k">AI (Qwen 3B), once per run</span></h2><div id="nsum"></div></section>
@@ -521,7 +523,7 @@ function render(d){
  buildTradeCharts(d.trade_charts||[]);
  $("n-pos").textContent=d.positions.length;
  const posHtml=d.positions.length?`<div class="cards2">${d.positions.map(r=>`<div class="ic2"><div class="top"><div><div class="sym">${esc(r.symbol)}</div><div class="meta">${esc(r.market)} · ${esc(r.side)} · ${esc(r.strategy)} · ${r.leverage}x · opened ${tm(r.opened_ts)}</div></div><span class="badge ${r.pnl>=0?"good":"bad"}">${sg(r.pnl)}${usd(r.pnl)}</span></div>
-  ${kv([["Bought at",px(r.entry)],["Now",px(r.now)],["Stop-loss",px(r.sl),"dn"],["Take-profit",px(r.tp),"up"],["Direction","Long (up)"],["Profit/loss",sg(r.pnl)+usd(r.pnl),cls(r.pnl)]])}${r.why?`<div class="mut" style="margin-top:6px">${r.overnight?"<b>Held overnight.</b> ":""}${esc(r.why)}</div>`:""}${r.size_note?`<div class="mut" style="margin-top:4px">${esc(r.size_note)}</div>`:""}</div>`).join("")}</div>`:empty("No open trade right now","New ones will show up here when the bot enters a trade.");
+  ${kv([["Bought at",px(r.entry)],["Now",px(r.now)],["Stop-loss",px(r.sl),"dn"],["Take-profit",px(r.tp),"up"],["Direction","Long (up)"],["Profit/loss",sg(r.pnl)+usd(r.pnl),cls(r.pnl)]])}${r.why?`<div class="mut" style="margin-top:6px">${r.overnight?"<b>Held overnight.</b> ":""}${esc(r.why)}</div>`:""}${r.size_note?`<div class="mut" style="margin-top:4px">${esc(r.size_note)}</div>`:""}${r.mgmt_note?`<div class="mut" style="margin-top:4px"><b>${esc(r.mgmt_note)}</b></div>`:""}</div>`).join("")}</div>`:empty("No open trade right now","New ones will show up here when the bot enters a trade.");
  $("t-pos").innerHTML=posHtml;
  if($("ov-pos-n"))$("ov-pos-n").textContent=`${d.positions.length} / ${s.max_open_positions||2}`;
  if($("ov-pos"))$("ov-pos").innerHTML=d.positions.length?posHtml:empty("No open trade right now","");
@@ -538,6 +540,16 @@ function render(d){
  $("n-res").textContent=d.scan_results.length;
  $("t-res").innerHTML=`<div class="legend2"><b>RSI</b> (0–100) shows how hard the price has been pushed: above 70 = overheated, below 30 = oversold, around 50 = calm. <b>Trend</b> = the direction of the price over recent hours (Rising, Falling or Sideways).</div>`+
   (d.scan_results.length?`<div class="cards2">${d.scan_results.map(r=>symCard(r,d.best_near&&r.symbol===d.best_near.symbol&&r.result==="Rejected")).join("")}</div>`:empty("No checks in the last 24 hours","Each symbol the bot watches will appear here after a scan."));
+ {const S=d.strategies||{}; const rows=S.rows||[];
+  const ru=S.rules||{};
+  if($("strats")){
+    const line=rows.length?`<div class="mut" style="margin-bottom:8px">Main account trades a strategy only when its last ${ru.min_trades||20} shadow trades have PF &gt; ${ru.promote_pf||1.1} and average R &gt; 0. Losers stay shadow-only and come back automatically if that window recovers. ${S.live||0} live now.</div>`+
+      `<div class="cards2">${rows.filter(r=>r.asset==="crypto"||r.status==="live"||(r.n||0)>0).map(r=>`<div class="ic2"><div class="top"><div><div class="sym">${esc(r.strategy)}</div><div class="meta">${esc(r.asset)} · ${r.n||0} shadow trades</div></div><span class="badge ${r.status==="live"?"good":"bad"}">${r.status==="live"?"Live":"Shadow"}</span></div>
+        ${kv([["Profit factor", r.pf==null?"–":String(r.pf)],["Avg R", r.avg_r==null?"–":((r.avg_r>=0?"+":"")+r.avg_r)],["Open (shadow)", String(r.open||0)]])}</div>`).join("")}</div>`
+      :empty("No shadow record yet","Strategies will appear here after the bot has tracked them.");
+    $("strats").innerHTML=line;
+  }
+ }
  {const L=d.learning||{};const li=a=>a.map(x=>`<li>${esc(x.text)}${x.n?` <span class="mut">(${x.n}x)</span>`:""}${x.ts?` <span class="mut">${tm(x.ts)}</span>`:""}</li>`).join("");
   const parts=[];
   if(L.changes&&L.changes.length)parts.push(`<b>Setting changes</b><ul class="ns">${li(L.changes)}</ul>`);

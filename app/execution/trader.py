@@ -127,7 +127,8 @@ class PaperTrader:
                       and not swing):           # D103: the swing keeps its backtested exits only
                     try:
                         r["adjustments"] = self.tm.apply("main", pos, self.bars15(sym, now), r["mark"], now,
-                                                         lambda p, why: self._close_main(p, why, q, now))
+                                                         lambda p, why: self._close_main(p, why, q, now),
+                                                         partial_fn=lambda p, qty, level, ts: self._partial_main(p, qty, level, ts))
                     except Exception as e:                           # management failure never touches the stop
                         self.db.log_error("execution.trade_management", e)
                 out.append({"symbol": sym, **r})
@@ -228,6 +229,10 @@ class PaperTrader:
             self._b15 = {kk: v for kk, v in self._b15.items() if kk[1] == k[1]}
             self._b15[k] = self.engine.get_candles(sym, "15m", 120, crosscheck=False, now=now).series.candles
         return self._b15[k]
+
+    def _partial_main(self, pos: dict, qty: float, level: float, now: datetime) -> dict:
+        cur = dict(self.db.conn.execute("SELECT * FROM positions WHERE id=?", (pos["id"],)).fetchone())
+        return self.sim.close_partial(cur, qty, level, now)
 
     def _close_main(self, pos: dict, reason: str, q, now: datetime) -> dict:
         ac = AssetClass(pos["asset_class"])

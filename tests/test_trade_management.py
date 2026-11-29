@@ -49,6 +49,7 @@ def test_db_forbids_widening_target_extension_and_adding(env):
         env.db.conn.execute("UPDATE positions SET take_profit=take_profit+1 WHERE id=?", (pid,))
     with pytest.raises(sqlite3.DatabaseError):
         env.db.conn.execute("UPDATE positions SET quantity=quantity*2 WHERE id=?", (pid,))
+    env.db.conn.execute("UPDATE positions SET quantity=quantity*0.5 WHERE id=?", (pid,))     # D116: decrease (partial) is fine
     env.db.conn.execute("UPDATE positions SET stop_loss=stop_loss+0.1 WHERE id=?", (pid,))     # tightening is fine
 
 

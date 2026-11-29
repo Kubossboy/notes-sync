@@ -104,7 +104,8 @@ def collect(settings: Settings, db_path: Path | str | None = None, now: datetime
                                         - p["fees_usd"], 4),
             "stop_loss": p["stop_loss"], "take_profit": p["take_profit"], "opened_ts": p["opened_ts"],
             "planned_risk_usd": p["planned_risk_usd"], "leverage": p.get("leverage") or 1,
-            "margin_usd": p.get("margin_usd"), "liquidation_price": p.get("liquidation_price")} for p in opens]
+            "margin_usd": p.get("margin_usd"), "liquidation_price": p.get("liquidation_price"),
+            "partial_qty": p["partial_qty"] if "partial_qty" in p.keys() else 0} for p in opens]
         from app.dashboard.charts import db_candles, equity_points, fetch_candles
         for p in portfolio:
             tf = "15m" if p["asset_class"] == "crypto" else "5m"

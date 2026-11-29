@@ -96,7 +96,7 @@ def test_position_cap_when_stop_is_very_tight(env):
 @pytest.mark.parametrize("kw,check", [
     ({"status": "incomplete"}, "signal_complete"),
     ({"status": "rejected"}, "signal_complete"),
-    ({"score": 65}, "score_threshold"),
+    ({"score": 55}, "score_threshold"),  # D113 floor is 60
     ({"stop": 100.5}, "stop_loss_present_valid"),
     ({"stop": None}, "stop_loss_present_valid"),
     ({"target": 99.5}, "take_profit_present_valid"),

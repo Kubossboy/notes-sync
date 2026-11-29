@@ -102,6 +102,29 @@ def _cycles(runs: list[dict], executed_by_run: dict, ctx: _Ctx, limit: int = 10)
     return out
 
 
+
+def strategy_view(d: dict) -> dict:
+    """D115: live vs shadow status for the dashboard (crypto first; then stocks)."""
+    rows = []
+    for r in d.get("shadow") or []:
+        pf, ar = r.get("window_pf"), r.get("expectancy_r")
+        live = r.get("status") == "eligible"
+        rows.append({
+            "asset": r.get("asset"), "strategy": r.get("strategy"),
+            "status": "live" if live else "shadow",
+            "n": r.get("n") or 0, "window_n": r.get("window_n") or 0,
+            "target": r.get("target") or 20,
+            "pf": None if pf in (None, float("inf")) else round(float(pf), 2),
+            "avg_r": None if ar is None else round(float(ar), 2),
+            "open": r.get("open") or 0,
+        })
+    rules = d.get("shadow_rules") or {}
+    live_n = sum(1 for r in rows if r["status"] == "live")
+    return {"rows": rows, "live": live_n, "rules": {
+        "min_trades": rules.get("min_trades", 20), "promote_pf": rules.get("promote_pf", 1.1),
+        "demote_pf": rules.get("demote_pf", 1.1)}}
+
+
 def learning_view(db) -> dict:
     """D104 'Learning' card: parameter changes (var/params.json), pauses / size changes, lessons, loss causes."""
     from app.learning import params as LP
@@ -383,6 +406,18 @@ def build_view(settings: Settings, db_path=None, now: datetime | None = None, li
     step = max(1, len(eq) // 400)
     equity = [[t, round(v, 2)] for t, v in eq[::step]] + ([[now.isoformat(), o["equity"]]] if eq else [])
 
+    def _pos_notes(p):
+        notes = []
+        entry, sl = p.get("entry_price"), p.get("stop_loss")
+        if entry and sl and sl >= entry:
+            notes.append("Stop moved to entry")
+        adjs = p.get("adjustments") or []
+        if any((a.get("rule") == "breakeven") for a in adjs) and "Stop moved to entry" not in notes:
+            notes.append("Stop moved to entry")
+        if any((a.get("rule") == "partial_tp") for a in adjs) or (p.get("partial_qty") or 0) > 0:
+            notes.append("Took 50% at +1R")
+        return " · ".join(notes)
+
     positions = [{
         "symbol": p["symbol"], "market": "Crypto" if p["asset_class"] == "crypto" else "Stock", "side": "Long",
         "strategy": strategy(p["strategy"]), "entry": p["entry_price"], "now": p.get("current_price"),
@@ -390,6 +425,7 @@ def build_view(settings: Settings, db_path=None, now: datetime | None = None, li
         "opened_ts": p["opened_ts"], "tv": tv_symbol(p["symbol"], p["asset_class"]),
         "why": whys.get(p["symbol"]),
         "size_note": size_notes.get(p["symbol"]),
+        "mgmt_note": _pos_notes(p),
         "overnight": p["strategy"] == settings.swing.strategy} for p in d.get("portfolio", [])]
     trades = [{
         "symbol": c["symbol"], "market": "Crypto" if c["asset_class"] == "crypto" else "Stock", "side": "Long",
@@ -513,4 +549,5 @@ def build_view(settings: Settings, db_path=None, now: datetime | None = None, li
         "learning": learning,
         "agents": agents,
         "fee_test": fee_test,
+        "strategies": strategy_view(d),
     }

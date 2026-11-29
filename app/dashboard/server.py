@@ -376,8 +376,8 @@ def _position_panels(d: dict) -> str:
 def _adjustments(p: dict) -> str:
     adj = p.get("adjustments") or []
     if not adj:
-        return ('<div class="sub">úpravy: none yet - SL only tightens (breakeven at +1 R, trail from +1.5 R), '
-                'TP only shrinks, early exit rules active (D92)</div>')
+        return ('<div class="sub">úpravy: none yet - at +1 R take 50% off (D116), SL only tightens '
+                '(breakeven at +1 R, trail from +1.5 R), TP only shrinks, early exit rules active (D92)</div>')
     li = "".join(f'<li>{_t(a["ts"])} · <b>{E(a["kind"])}</b> {E(a["rule"])}'
                  + (f' {_n(a["old_value"], 4)} → {_n(a["new_value"], 4)}' if a["new_value"] is not None else "")
                  + f' · <span class="muted">{E(a["reason"])}</span></li>' for a in adj)
@@ -393,15 +393,16 @@ def _equity_panel(d: dict) -> str:
 def _shadow_sub(d: dict) -> str:
     rows = d.get("shadow") or []
     elig = sum(1 for r in rows if r["status"] == "eligible")
-    return f'shadow forward test · {sum(r["n"] for r in rows)} trades · {elig} promoted'
+    return f'shadow forward test · {sum(r["n"] for r in rows)} trades · {elig} live on main'
 
 
 def _shadow_table(d: dict) -> str:
     rules = d.get("shadow_rules") or {}
     head = (f'<p class="muted">Every strategy (also failed / unavailable ones) trades on a separate SIMULATED shadow ledger '
-            f'with real prices and costs - never the $1,000 portfolio or Alpaca. Promotion after >= {rules.get("min_trades", 30)} '
-            f'trades with rolling PF >= {rules.get("promote_pf", 1.3)}, expectancy &gt; 0 R and max DD &lt;= '
-            f'${rules.get("max_dd_usd", 50):.0f}; demotion when rolling PF &lt; {rules.get("demote_pf", 1.0)}. '
+            f'with real prices and costs - never the $1,000 portfolio or Alpaca. D115 live gate: a strategy may trade on '
+            f'the main ledger after >= {rules.get("min_trades", 20)} shadow trades with rolling PF &gt; {rules.get("promote_pf", 1.1)} '
+            f'and expectancy &gt; 0 R (max DD &lt;= ${rules.get("max_dd_usd", 50):.0f}). It drops back to shadow-only when '
+            f'rolling PF &lt;= {rules.get("demote_pf", 1.1)} or avg R &le; 0, and is re-promoted automatically if the window recovers. '
             f'No parameter tuning.</p>')
 
     def prog(r):
@@ -413,10 +414,10 @@ def _shadow_table(d: dict) -> str:
         return "–" if v is None else ("∞" if v == float("inf") else f"{v:.2f}")
     return head + _table(d.get("shadow") or [], [
         ("Strategy", "strategy"), ("Asset", "asset"),
-        ("Status", lambda r: '<td><span class="tag ok">eligible (main ledger)</span></td>' if r["status"] == "eligible"
+        ("Status", lambda r: '<td><span class="tag ok">live</span></td>' if r["status"] == "eligible"
                              else '<td><span class="tag warn">shadow</span></td>'),
         ("Progress", prog),
-        ("PF (last 30)", lambda r: f'<td class="n">{pf(r["window_pf"])}</td>'),
+        ("PF (window)", lambda r: f'<td class="n">{pf(r["window_pf"])}</td>'),
         ("Win", lambda r: f'<td class="n">{_n(r["win_rate"] * 100 if r["win_rate"] is not None else None, 0)}%</td>'),
         ("Exp. R", lambda r: f'<td class="n">{_n(r["expectancy_r"], 3)}</td>'),
         ("Max DD $", lambda r: f'<td class="n">{_n(r["max_drawdown_usd"])}</td>'),

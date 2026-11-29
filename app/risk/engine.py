@@ -203,14 +203,21 @@ class RiskEngine:
         add("long_only", p.direction == "long" or self.ex.allow_short, detail=p.direction)
         add("signal_complete", p.status == "new",
             detail=f"signal status '{p.status}' (only complete, non-rejected signals are executable)")
-        ft_ok = (p.validation_status == "forward_test" and (
-            p.strategy in self.s.validation.forward_test_strategies or self.s.validation.paper_trade_unvalidated))
+        ft_ok = (p.validation_status == "forward_test"
+                 and p.strategy in self.s.validation.forward_test_strategies)
         promoted = False
-        if p.validation_status == "shadow_promoted":                 # D91: re-checked at risk time
-            from app.shadow.engine import ShadowEngine
-            promoted = ShadowEngine(self.s, self.db).status(p.strategy, ac.value) == "eligible"
+        if p.validation_status in ("shadow_promoted", "failed", "unavailable", "forward_test") or not ft_ok:
+            # D115: re-check the live shadow gate at risk time (not the status log alone).
+            # paper_trade_unvalidated no longer bypasses this. Configured forward-test
+            # strategies (news_momentum, D93) still pass via ft_ok.
+            try:
+                from app.shadow.engine import ShadowEngine
+                promoted = ShadowEngine(self.s, self.db).live_ok(p.strategy, ac.value)
+            except Exception:
+                promoted = False
         add("strategy_validated_or_forward_test", p.validation_status == "validated" or ft_ok or promoted,
-            detail=f"validation status '{p.validation_status}' (failed / unvalidated strategies never trade; "
+            detail=f"validation status '{p.validation_status}' (failed / unvalidated strategies trade on main "
+                   "only with a live shadow record: last 20 trades PF > 1.1 and avg R > 0; "
                    "forward_test only for configured non-backtestable strategies, internal ledger only)")
         min_score = self.s.validation.forward_test_min_score if ft_ok else self.s.scoring.min_score_to_trade
         add("score_threshold", (p.score or 0) >= min_score, p.score, min_score)

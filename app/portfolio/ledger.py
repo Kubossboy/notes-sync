@@ -53,6 +53,10 @@ class Ledger:
         realized = self.db.conn.execute(
             "SELECT COALESCE(SUM(realized_pnl_usd),0) FROM positions WHERE status='closed'").fetchone()[0]
         opens = self.open_positions()
+        # D116: realized partials on still-open positions are already cash, not open cost
+        partial = sum(float(p["realized_partial_usd"] or 0) if "realized_partial_usd" in p.keys() else 0.0
+                      for p in opens)
+        realized = realized + partial
         lv = lambda p: p.get("leverage") or 1.0                      # noqa: E731  (D94 isolated margin)
         open_cost = sum(p["quantity"] * p["entry_price"] / lv(p) + p["fees_usd"] for p in opens)
         cash = self.start + realized - open_cost
@@ -65,6 +69,15 @@ class Ledger:
         day_realized = self.db.conn.execute(
             "SELECT COALESCE(SUM(realized_pnl_usd),0) FROM positions WHERE status='closed' AND "
             "trading_day_closed=?", (day,)).fetchone()[0]
+        # open-position partials booked today also count toward the daily stop
+        for p in opens:
+            try:
+                pts = p["partial_ts"] if "partial_ts" in p.keys() else None
+                part = float(p["realized_partial_usd"] or 0) if "realized_partial_usd" in p.keys() else 0.0
+                if pts and part and trading_day_of(datetime.fromisoformat(pts)).isoformat() == day:
+                    day_realized += part
+            except Exception:
+                continue
         key = f"day_start_equity:{day}"
         dse = self.db.get_state(key)
         if dse is None:

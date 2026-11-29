@@ -10,6 +10,8 @@ from __future__ import annotations
 import json
 from datetime import datetime
 
+from app.learning.exclude import NOT_D114_SQL
+
 KEY = "learning_scorecard"
 
 
@@ -25,13 +27,15 @@ def _streak(rs: list[float]) -> int:
 def update(db, cfg, now: datetime) -> dict:
     prev = (db.get_state(KEY) or {}).get("strategies", {})
     strategies = [r[0] for r in db.conn.execute(
-        "SELECT DISTINCT strategy FROM positions WHERE status='closed' AND strategy IS NOT NULL")]
+        "SELECT DISTINCT strategy FROM positions WHERE status='closed' AND strategy IS NOT NULL "
+        f"AND ({NOT_D114_SQL})")]
     out = {}
     for st in sorted(set(strategies) | set(prev)):
         p = prev.get(st, {})
         since = p.get("since")
         rs = [r[0] or 0.0 for r in db.conn.execute(
             "SELECT r_multiple FROM positions WHERE status='closed' AND strategy=? AND closed_ts >= ? "
+            f"AND ({NOT_D114_SQL}) "
             "ORDER BY closed_ts DESC LIMIT ?", (st, since or "", cfg.window))]
         n, avg, streak = len(rs), (sum(rs) / len(rs) if rs else 0.0), _streak(rs)
         state, why = "active", None

@@ -5,13 +5,15 @@ validation or are unavailable - opens a simulated trade on a separate, append-on
 (`shadow_positions` -> `shadow_trades`) at the real current quote with the same cost model, stop and
 target as the plan. It never touches the $1,000 portfolio, the risk engine, positions or Alpaca.
 
-"Learning" = evidence-based promotion / demotion only (no parameter optimisation):
-  promote  shadow -> eligible : >= shadow_min_trades closed shadow trades and, over the last
-                                shadow_window trades, PF >= shadow_promote_pf, expectancy R > 0 after
+"Learning" = evidence-based promotion / demotion only (no parameter optimisation).
+D115 unified live gate (tightens D91; the D96 paper_trade_unvalidated bypass no longer grants main entries):
+  promote  shadow -> eligible (live) : >= shadow_min_trades closed shadow trades and, over the last
+                                shadow_window trades, PF > shadow_promote_pf, expectancy R > 0 after
                                 costs, max drawdown <= validation.max_drawdown_pct of starting equity
-  demote   eligible -> shadow : rolling-window PF < shadow_demote_pf
-Each decision is appended to `strategy_status_log`. An eligible strategy may trade in the main paper
-ledger, still under every M5 risk limit (quant state `shadow_promoted`).
+  demote   eligible -> shadow : rolling-window PF <= shadow_demote_pf OR expectancy R <= 0
+Each decision is appended to `strategy_status_log`. An eligible ("live") strategy may trade in the main
+paper ledger, still under every M5 risk limit (quant state `shadow_promoted`). Losers stay shadow-only
+and are re-promoted automatically when the window recovers. Risk re-reads live_ok() at decision time.
 """
 from __future__ import annotations
 
@@ -106,14 +108,14 @@ class ShadowEngine:
                     ac = AssetClass(cur["asset_class"])
                     adj = TradeManager(self.s, self.db).apply(
                         "shadow", cur, bars15_fn(cur["symbol"]), last, now,
-                        lambda p, why: self._close(p, self.costs.sell_fill(ac, last, at=now).price, why, now))
+                        lambda p, why: self._close(p, self.costs.sell_fill(ac, last, at=now).price, why, now),
+                        partial_fn=lambda p, qty, level, ts: self._partial(p, qty, level, ts))
                     res = next((a for a in adj if a["kind"] == "exit"), None)
                 if res:
                     out.append(res)
             except Exception as e:                      # shadow problems never affect the main ledger
                 self.db.log_error("shadow.manage", e)
-        if out:
-            self.evaluate(now)
+        self.evaluate(now)          # D115: re-read the live gate every cycle, not only after a close
         return out
 
     def _manage_one(self, pos: dict, bars, now: datetime) -> dict | None:
@@ -147,6 +149,37 @@ class ShadowEngine:
                                  (last, last_complete.isoformat() if last_complete else None, pos["id"]))
         return None
 
+    def _partial(self, pos: dict, qty: float, level: float, now: datetime) -> dict:
+        """D116: realize qty on the shadow ledger at the +1 R limit; remainder stays open."""
+        ac = AssetClass(pos["asset_class"])
+        qty = min(float(qty), float(pos["quantity"]))
+        if qty <= 0 or qty >= float(pos["quantity"]):
+            return {"status": "open", "skipped": "invalid partial qty"}
+        fill = self.costs.target_fill(ac, level, level, at=now)
+        px = fill.price
+        exit_fee, exit_gross, exit_waived = self.costs.fee_charge(qty * px, ac, True, at=now)
+        rem = float(pos["quantity"]) - qty
+        entry_fees = float(pos["entry_fee_usd"] or 0)
+        alloc = entry_fees * (qty / float(pos["quantity"])) if pos["quantity"] else 0.0
+        pnl = (px - pos["entry_price"]) * qty - alloc - exit_fee
+        keys = pos.keys() if hasattr(pos, "keys") else pos
+        prior = float(pos["realized_partial_usd"] or 0) if "realized_partial_usd" in keys else 0.0
+        prior_pq = float(pos["partial_qty"] or 0) if "partial_qty" in keys else 0.0
+        orig_qty = float(pos["original_quantity"] or pos["quantity"]) if "original_quantity" in keys else float(pos["quantity"])
+        orig_risk = pos["original_planned_risk_usd"] if "original_planned_risk_usd" in keys and pos["original_planned_risk_usd"] else pos["planned_risk_usd"]
+        rem_risk = (orig_risk or 0) * (rem / orig_qty) if orig_qty else pos["planned_risk_usd"]
+        ts = now.isoformat()
+        with self.db.transaction():
+            self.db.conn.execute(
+                "UPDATE shadow_positions SET quantity=?, entry_fee_usd=?, realized_partial_usd=?, partial_qty=?, "
+                "partial_ts=?, planned_risk_usd=?, original_quantity=COALESCE(original_quantity, ?), "
+                "original_planned_risk_usd=COALESCE(original_planned_risk_usd, ?) "
+                "WHERE id=? AND status='open' AND quantity>=?",
+                (rem, round(entry_fees - alloc, 8), round(prior + pnl, 8), prior_pq + qty, ts, rem_risk,
+                 orig_qty, orig_risk, pos["id"], qty))
+        return {"position_id": pos["id"], "reason": "partial_tp", "exit_price": px, "qty": qty,
+                "quantity": rem, "partial_qty": prior_pq + qty, "pnl": round(pnl, 6), "status": "open"}
+
     def _close(self, pos: dict, px: float, reason: str, now: datetime) -> dict:
         ac = AssetClass(pos["asset_class"])
         exit_fee, exit_gross, exit_waived = self.costs.fee_charge(
@@ -157,8 +190,11 @@ class ShadowEngine:
         gross_fees = entry_gross + exit_gross
         waived = int(pos["fees_waived"] or 0) if "fees_waived" in keys else 0
         waived = waived or int(exit_waived)
-        pnl = (px - pos["entry_price"]) * pos["quantity"] - fees
-        r = pnl / pos["planned_risk_usd"]
+        rem_pnl = (px - pos["entry_price"]) * pos["quantity"] - fees
+        already = float(pos["realized_partial_usd"] or 0) if "realized_partial_usd" in keys else 0.0
+        pnl = rem_pnl + already
+        risk = pos["original_planned_risk_usd"] if "original_planned_risk_usd" in keys and pos["original_planned_risk_usd"] else pos["planned_risk_usd"]
+        r = pnl / risk if risk else 0.0
         ts = now.isoformat()
         with self.db.transaction():
             self.db.conn.execute("UPDATE shadow_positions SET status='closed', closed_ts=?, exit_price=?, exit_reason=?, "
@@ -185,6 +221,13 @@ class ShadowEngine:
                                  "ORDER BY id DESC LIMIT 1", (strategy, ac)).fetchone()
         return r["to_status"] if r else "shadow"
 
+    def live_ok(self, strategy: str, ac: str) -> bool:
+        """True when the rolling shadow window currently passes the D115 live gate (may trade on main)."""
+        if not _table_exists(self.db, "shadow_trades"):
+            return False
+        _, proposed, _, _ = self.decide(strategy, ac)
+        return proposed == "eligible"
+
     def decide(self, strategy: str, ac: str) -> tuple[str, str, dict, dict]:
         """(current, proposed, all-time stats, window stats) - pure function of the shadow ledger."""
         allt = self.trades(strategy, ac)
@@ -193,11 +236,16 @@ class ShadowEngine:
         cur = self.status(strategy, ac)
         dd_limit = self.s.portfolio.starting_equity_usd * self.v.max_drawdown_pct / 100
         pf = ws["profit_factor"]
+        pf_ok = pf is not None and (pf == float("inf") or pf > self.v.shadow_promote_pf)
+        exp_ok = (ws["expectancy_r"] or 0) > 0
         if cur == "shadow":
-            ok = (len(allt) >= self.v.shadow_min_trades and pf is not None and pf >= self.v.shadow_promote_pf
-                  and (ws["expectancy_r"] or 0) > 0 and ws["max_drawdown_usd"] <= dd_limit)
+            ok = (len(allt) >= self.v.shadow_min_trades and pf_ok and exp_ok
+                  and ws["max_drawdown_usd"] <= dd_limit)
             return cur, ("eligible" if ok else "shadow"), st, ws
-        bad = pf is not None and pf < self.v.shadow_demote_pf
+        # already live: drop off the main ledger when the rolling window is no longer positive
+        bad = (len(win) >= self.v.shadow_min_trades and (
+            (pf is not None and pf != float("inf") and pf <= self.v.shadow_demote_pf)
+            or (ws["expectancy_r"] or 0) <= 0))
         return cur, ("shadow" if bad else "eligible"), st, ws
 
     def evaluate(self, now: datetime | None = None) -> list[dict]:
