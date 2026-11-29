@@ -7,6 +7,7 @@
 <meta name="theme-color" content="#0a0a12">
 <meta name="color-scheme" content="dark">
 <title>ATLAS · paper</title>
+<script>document.documentElement.classList.toggle("desk",matchMedia("(min-width:1100px)").matches);</script>
 <style>
 :root{--bg:#07070c;--card:#14141f;--card2:#1a1a28;--line:#2a2a40;--txt:#f3f3f8;--mut:#9a9aad;
  --up:#22e39a;--dn:#ff4d6d;--g1:#ff2d95;--g2:#a63dff;--warn:#ffb020;
@@ -186,10 +187,114 @@ td.r{min-width:0;color:var(--mut)}
 @keyframes skel{to{background-position:-200% 0}}
 @media(prefers-reduced-motion:reduce){.skel{animation:none;background:#1a1a26}}
 @media(max-width:520px){.big{font-size:36px}}
+
+/* Desktop-only chrome is hidden on phone so the bottom tab bar and iOS Safari fixes stay as they are. */
+.side,.desk-top,#card-status,#card-fee,#card-ovpos,#card-ovtr{display:none}
+.desk-main,.desk-stack,.desk-learn{display:contents}
+
+/* Large monitor: left sidebar + Home overview grid. Phone rules above are unchanged. */
+@media (min-width:1100px){
+ :root{--side:224px}
+ body{display:flex;align-items:stretch;padding-bottom:0;height:100dvh;max-height:100dvh;overflow:hidden;
+  background:radial-gradient(1200px 500px at 60% -160px,#2a0f3a 0%,var(--bg) 58%)}
+ .side{display:flex;flex-direction:column;width:var(--side);flex:0 0 var(--side);align-self:stretch;
+  background:var(--bar-bg);border-right:1px solid var(--line);padding:18px 14px 14px;min-height:100dvh;
+  position:sticky;top:0;z-index:50;overflow:auto}
+ .brand{padding:2px 8px 16px}
+ .brand h1{margin:0;font-size:20px;font-weight:800;letter-spacing:-.03em;
+  background:var(--grad);-webkit-background-clip:text;background-clip:text;color:transparent}
+ .brand .sub{color:var(--mut);font-size:12px;font-weight:600;margin-top:2px}
+ .side .pill{margin:0 8px 18px;align-self:flex-start}
+ .side-nav{display:flex;flex-direction:column;gap:4px}
+ .side-nav a{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:14px;
+  color:var(--mut);text-decoration:none;font-size:14px;font-weight:700;letter-spacing:.01em}
+ .side-nav a svg{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:0 0 auto}
+ .side-nav a .eye{fill:currentColor;stroke:none}
+ .side-nav a.on{color:#fff;background:linear-gradient(135deg,rgba(255,45,149,.22),rgba(166,61,255,.18));
+  box-shadow:inset 0 0 0 1px rgba(255,45,149,.35)}
+ .side-nav a.on svg{stroke:#fff}
+ .side-nav a:focus-visible{outline:2px solid var(--g1);outline-offset:2px}
+ .side-foot{margin-top:auto;padding:12px 8px 4px;border-top:1px solid var(--line)}
+ .side-foot .k{font-size:11px;color:var(--mut);line-height:1.4}
+ .tabbar{display:none !important}
+ .topbar{display:none}
+ .desk-main{display:flex;flex-direction:column;flex:1;min-width:0;height:100dvh;overflow:hidden;padding:14px 18px 12px;gap:10px}
+ .desk-top{display:flex;align-items:center;justify-content:space-between;gap:12px;flex:0 0 auto}
+ .desk-top h2{margin:0;font-size:18px;font-weight:800;letter-spacing:-.02em}
+ .desk-top .meta{color:var(--mut);font-size:12px;font-weight:600}
+ body[data-tab="home"] .hero{display:flex;flex-direction:column;min-height:0}
+ body[data-tab="home"] .hero .pnl{align-self:flex-start}
+ body[data-tab="home"] .hero #fee-note{display:none !important}
+ body[data-tab="home"] #eq{flex:1;min-height:84px;height:auto;margin-top:4px}
+ body[data-tab="home"] .pane,body[data-tab="home"] .pane.on{display:contents;animation:none}
+ body[data-tab="home"] .wrap{max-width:none;margin:0;padding:0;flex:1;min-height:0;overflow:hidden;
+  display:grid;gap:10px;grid-template-columns:1.2fr 1fr;grid-template-rows:auto auto minmax(0,1fr);
+  grid-template-areas:"hero stack" "mood mood" "pipe runs"}
+ body[data-tab="home"] .hero{grid-area:hero}
+ body[data-tab="home"] .desk-stack{display:grid;gap:8px;grid-area:stack;align-content:start;min-height:0}
+ body[data-tab="home"] #card-status,body[data-tab="home"] #card-fee,body[data-tab="home"] #card-ovpos{display:block}
+ body[data-tab="home"] #card-fee[hidden]{display:none}
+ body[data-tab="home"] #card-mood{grid-area:mood}
+ body[data-tab="home"] #regime{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+ body[data-tab="home"] #card-pipe{grid-area:pipe;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+ body[data-tab="home"] #card-runs{grid-area:runs;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+ body[data-tab="home"] #pipe,body[data-tab="home"] #runs{flex:1;min-height:0;overflow:auto}
+ body[data-tab="home"] #card-tcs,body[data-tab="home"] #card-tv,
+ body[data-tab="home"] #card-team,body[data-tab="home"] #card-learn,body[data-tab="home"] #card-nsum,
+ body[data-tab="home"] #card-log,body[data-tab="home"] #card-ovtr,
+ body[data-tab="home"] #d-pos,body[data-tab="home"] #d-tr,body[data-tab="home"] #d-near,
+ body[data-tab="home"] #d-res,body[data-tab="home"] #d-err,body[data-tab="home"] .foot{display:none}
+ body[data-tab="home"] #card-status h2,body[data-tab="home"] #card-fee h2,body[data-tab="home"] #card-ovpos h2,
+ body[data-tab="home"] #card-pipe h2,body[data-tab="home"] #card-runs h2,body[data-tab="home"] #card-mood h2,
+ body[data-tab="home"] #card-team h2,body[data-tab="home"] #card-learn h2,body[data-tab="home"] #card-nsum h2,
+ body[data-tab="home"] #card-ovtr h2{margin-bottom:8px}
+ body:not([data-tab="home"]) .wrap{max-width:1120px;width:100%;margin:0 auto;padding:8px 8px 24px;flex:1;overflow:auto;-webkit-overflow-scrolling:touch}
+ .stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px 10px}
+ .stats div{background:var(--card2);border:1px solid var(--line);border-radius:12px;padding:6px 9px}
+ .stats span{display:block;color:var(--mut);font-size:11px;font-weight:650}
+ .stats b{display:block;font-size:13px;font-weight:700;font-variant-numeric:tabular-nums;margin-top:2px;overflow-wrap:break-word}
+ .fee-box{padding:8px 12px;border-radius:14px;background:rgba(255,176,32,.12);border:1px solid rgba(255,176,32,.28);font-size:13px;line-height:1.4}
+ .fee-box b{display:block;font-weight:700;margin-bottom:2px}
+ .fee-box .k{margin-top:2px}
+ #ov-recent{margin-top:6px}
+ body[data-tab="home"] #ov-pos .empty{text-align:left;padding-left:0}
+}
+@media (min-width:1800px) and (min-height:1000px){
+ :root{--side:240px}
+ .desk-main{padding:20px 24px 18px;gap:14px}
+ body[data-tab="home"] .wrap{gap:14px;grid-template-columns:1.15fr .95fr .95fr;
+  grid-template-rows:auto auto auto minmax(240px,1fr) minmax(0,230px);
+  grid-template-areas:"hero status fee" "hero pos pos" "mood mood team" "pipe runs team" "closed closed learn"}
+ body[data-tab="home"] .desk-stack{display:contents}
+ body[data-tab="home"] #card-status{grid-area:status}
+ body[data-tab="home"] #card-fee{grid-area:fee}
+ body[data-tab="home"] #card-ovpos{grid-area:pos}
+ body[data-tab="home"] #card-team{display:flex;flex-direction:column;grid-area:team;min-height:0;overflow:auto}
+ body[data-tab="home"] #team{flex:1;min-height:0;overflow:auto}
+ body[data-tab="home"] #card-ovtr{display:block;grid-area:closed;min-height:0;overflow:auto}
+ body[data-tab="home"] #ov-tr .cards2{grid-template-columns:repeat(3,minmax(0,1fr))}
+ body[data-tab="home"] .desk-learn{display:flex;flex-direction:column;gap:14px;grid-area:learn;min-height:0;height:100%;overflow:auto}
+ body[data-tab="home"] #card-learn,body[data-tab="home"] #card-nsum{display:block;flex:0 0 auto}
+ body[data-tab="home"] .hero .big{font-size:40px}
+ body[data-tab="home"] #eq{min-height:118px}
+}
 </style>
 
 </head>
 <body>
+<aside class="side" aria-label="ATLAS">
+  <div class="brand">
+    <h1>ATLAS</h1>
+    <div class="sub">paper trading</div>
+  </div>
+  <span id="side-status" class="pill"><span class="dot"></span>loading…</span>
+  <nav class="side-nav" aria-label="Pages">
+    <a href="#home" data-tab="home" class="on"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11 12 4l8 7"/><path d="M6 10v9h12v-9"/></svg>Home</a>
+    <a href="#trades" data-tab="trades"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3v4M8 17v4M6 7h4v10H6zM16 4v5M16 16v4M14 9h4v7h-4z"/></svg>Trades</a>
+    <a href="#bot" data-tab="bot"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="8" width="16" height="11" rx="3"/><path d="M12 8V5M8 5h8"/><circle class="eye" cx="9.5" cy="13.5" r="1.2"/><circle class="eye" cx="14.5" cy="13.5" r="1.2"/></svg>Bot</a>
+  </nav>
+  <div class="side-foot"><div class="k" id="side-foot">Paper trading</div></div>
+</aside>
 <header class="topbar">
   <div class="topbar-inner">
     <div>
@@ -199,6 +304,8 @@ td.r{min-width:0;color:var(--mut)}
     <div class="top-status"><span id="status" class="pill"><span class="dot"></span>loading…</span></div>
   </div>
 </header>
+<div class="desk-main">
+<div class="desk-top"><h2 id="desk-title">Home</h2><div class="meta" id="desk-sub">Loading…</div></div>
 <div class="wrap">
 
 <div id="tab-home" class="pane on">
@@ -211,42 +318,52 @@ td.r{min-width:0;color:var(--mut)}
   <div id="eq"></div>
 </section>
 
-<section class="card"><h2><span id="tc-title">Live trade</span><span class="tag" id="tc-tag">LIVE</span></h2><div id="tcs"></div></section>
+<div class="desk-stack">
+<section class="card" id="card-status"><h2>Status</h2><div class="stats" id="status-grid"></div></section>
+<section class="card" id="card-fee" hidden><h2>Fee &amp; slippage test <span class="tag">ON</span></h2><div id="fee-card-body" class="fee-box"></div></section>
+<section class="card" id="card-ovpos"><h2>Open positions <span class="k" id="ov-pos-n"></span></h2><div id="ov-pos"></div><div class="sub" id="ov-recent"></div></section>
+</div>
 
-<section class="card"><h2>Market mood <span class="k">decides which strategies may trade</span></h2><div id="regime"></div></section>
+<section class="card" id="card-tcs"><h2><span id="tc-title">Live trade</span><span class="tag" id="tc-tag">LIVE</span></h2><div id="tcs"></div></section>
+
+<section class="card" id="card-mood"><h2>Market mood <span class="k">decides which strategies may trade</span></h2><div id="regime"></div></section>
 </div>
 
 <div id="tab-trades" class="pane">
-<section class="card"><h2>Analyst team <span class="k">Risk Engine decides last</span></h2>
+<section class="card" id="card-team"><h2>Analyst team <span class="k">Risk Engine decides last</span></h2>
   <div class="sub" id="team-expl" style="margin:-4px 0 12px"></div><div id="team"></div></section>
 
-<section class="card"><h2>TradingView chart</h2>
+<section class="card" id="card-tv"><h2>TradingView chart</h2>
   <div class="pick"><select id="sym"></select><select id="tf"><option value="5">5m</option><option value="15" selected>15m</option><option value="60">1h</option><option value="240">4h</option><option value="D">1D</option></select></div>
   <div id="tv"></div>
 </section>
 
-<section class="card"><h2>How the bot decides <span class="k">last 24 h · tap a step</span></h2><div id="pipe"></div></section>
+<section class="card" id="card-pipe"><h2>How the bot decides <span class="k">last 24 h · tap a step</span></h2><div id="pipe"></div></section>
 
-<details><summary>Open trades <span class="n" id="n-pos"></span></summary><div class="expl">Simulated trades the bot holds right now, with the price where it will cut the loss (stop-loss) and take the profit (take-profit).</div><div class="body" id="t-pos"></div></details>
-<details><summary>Closed trades <span class="n" id="n-tr"></span></summary><div class="expl">Finished trades: where the bot bought, where it sold and how much it made or lost.</div><div class="body" id="t-tr"></div></details>
-<details><summary>Best ideas &amp; near misses <span class="n" id="n-near"></span></summary><div class="expl">Setups that almost became trades in the last 24 h, best first, and why they were turned down.</div><div class="body" id="t-near"></div></details>
-<details><summary>Every symbol's latest check <span class="n" id="n-res"></span></summary><div class="expl">The most recent result for each stock and coin the bot watches, in plain words.</div><div class="body" id="t-res"></div></details>
+<section class="card" id="card-ovtr"><h2>Closed trades <span class="k" id="ov-tr-n"></span></h2><div id="ov-tr"></div></section>
+<details id="d-pos"><summary>Open trades <span class="n" id="n-pos"></span></summary><div class="expl">Simulated trades the bot holds right now, with the price where it will cut the loss (stop-loss) and take the profit (take-profit).</div><div class="body" id="t-pos"></div></details>
+<details id="d-tr"><summary>Closed trades <span class="n" id="n-tr"></span></summary><div class="expl">Finished trades: where the bot bought, where it sold and how much it made or lost.</div><div class="body" id="t-tr"></div></details>
+<details id="d-near"><summary>Best ideas &amp; near misses <span class="n" id="n-near"></span></summary><div class="expl">Setups that almost became trades in the last 24 h, best first, and why they were turned down.</div><div class="body" id="t-near"></div></details>
+<details id="d-res"><summary>Every symbol's latest check <span class="n" id="n-res"></span></summary><div class="expl">The most recent result for each stock and coin the bot watches, in plain words.</div><div class="body" id="t-res"></div></details>
 </div>
 
 <div id="tab-bot" class="pane">
-<section class="card"><h2>Last bot runs <span class="k">tap a run for details</span></h2><div id="runs"></div></section>
+<section class="card" id="card-runs"><h2>Last bot runs <span class="k">tap a run for details</span></h2><div id="runs"></div></section>
 
-<section class="card"><h2>Learning <span class="k">the bot reviews its own trades</span></h2><div id="learn"></div></section>
+<div class="desk-learn">
+<section class="card" id="card-learn"><h2>Learning <span class="k">the bot reviews its own trades</span></h2><div id="learn"></div></section>
 
-<section class="card"><h2>News summary <span class="k" id="ns-k">AI (Qwen 3B), once per run</span></h2><div id="nsum"></div></section>
+<section class="card" id="card-nsum"><h2>News summary <span class="k" id="ns-k">AI (Qwen 3B), once per run</span></h2><div id="nsum"></div></section>
+</div>
 
-<section class="card"><h2>Activity log <span class="k" id="log-sub"></span></h2><div class="log" id="log"></div></section>
+<section class="card" id="card-log"><h2>Activity log <span class="k" id="log-sub"></span></h2><div class="log" id="log"></div></section>
 
-<details><summary>Errors <span class="n" id="n-err"></span></summary><div class="expl">Active technical problems from the last 24 hours. Fixed or older ones are hidden. The bot keeps running; one bad data source never stops it alone.</div><div class="body" id="t-err"></div></details>
+<details id="d-err"><summary>Errors <span class="n" id="n-err"></span></summary><div class="expl">Active technical problems from the last 24 hours. Fixed or older ones are hidden. The bot keeps running; one bad data source never stops it alone.</div><div class="body" id="t-err"></div></details>
 </div>
 
 <div class="foot">Simulation only (paper trading, $1,000 of virtual money) · US stocks + crypto · <span id="gen"></span><br>
 Charts: <a href="https://www.tradingview.com/" rel="noopener noreferrer" target="_blank">TradingView</a> (widget + Lightweight Charts™) · live crypto prices from Bybit</div>
+</div>
 </div>
 
 <nav class="tabbar" aria-label="Pages">
@@ -312,19 +429,26 @@ function resizeVisible(){const t=tabFromHash();
  requestAnimationFrame(()=>{if(t==="home"){const eq=$("eq");if(eqChart&&eq&&eq.clientWidth){eqChart.resize(eq.clientWidth,eq.clientHeight);eqChart.timeScale().fitContent();}
   tcState.forEach(s=>{const el=$("tchart"+s.i);if(el&&el.clientWidth){s.chart.resize(el.clientWidth,el.clientHeight);s.chart.timeScale().fitContent();}});}
   else if(t==="trades"){if(!tvDrawn||!$("tv").querySelector("iframe,canvas"))drawTV();else window.dispatchEvent(new Event("resize"));}});}
+const MQ=window.matchMedia("(min-width:1100px)");
+const isDesk=()=>MQ.matches;
 function applyTab(scroll){const t=tabFromHash();
+ document.body.dataset.tab=t;document.body.classList.toggle("desk",isDesk());
  const titles={home:"Home",trades:"Trades",bot:"Bot"};
  const tt=$("tabtitle");if(tt)tt.textContent=titles[t]||"Home";
+ const dt=$("desk-title");if(dt)dt.textContent=titles[t]||"Home";
  document.querySelectorAll(".pane").forEach(p=>p.classList.toggle("on",p.id==="tab-"+t));
- document.querySelectorAll(".tabbar [data-tab]").forEach(b=>{const on=b.dataset.tab===t;b.classList.toggle("on",on);b.setAttribute("aria-current",on?"page":"false");});
- if(scroll)window.scrollTo(0,0);resizeVisible();}
+ document.querySelectorAll(".tabbar [data-tab], .side-nav [data-tab]").forEach(b=>{const on=b.dataset.tab===t;b.classList.toggle("on",on);b.setAttribute("aria-current",on?"page":"false");});
+ if(scroll){if(isDesk()){const w=document.querySelector(".wrap"),m=document.querySelector(".desk-main");if(w)w.scrollTop=0;if(m)m.scrollTop=0;}else window.scrollTo(0,0);}
+ pinTabbar();resizeVisible();}
 function pinTabbar(){const el=document.querySelector(".tabbar"),vv=window.visualViewport;
- if(!el)return;const gap=vv?Math.max(0,window.innerHeight-vv.height-vv.offsetTop):0;el.style.bottom=gap+"px";}
+ if(!el)return;if(isDesk()){el.style.bottom="";return;}
+ const gap=vv?Math.max(0,window.innerHeight-vv.height-vv.offsetTop):0;el.style.bottom=gap+"px";}
 if(!TABS.includes((location.hash||"").replace(/^#/,"").toLowerCase()))history.replaceState(null,"","#home");
 applyTab(false);window.addEventListener("hashchange",()=>applyTab(true));
 pinTabbar();
 if(window.visualViewport){visualViewport.addEventListener("resize",pinTabbar);visualViewport.addEventListener("scroll",pinTabbar);}
-window.addEventListener("resize",pinTabbar);
+window.addEventListener("resize",()=>{pinTabbar();if(document.body.classList.contains("desk")!==isDesk())applyTab(false);else resizeVisible();});
+if(MQ.addEventListener)MQ.addEventListener("change",()=>applyTab(false));else if(MQ.addListener)MQ.addListener(()=>applyTab(false));
 const bybitSym=s=>s.split("-")[0]+"USDT";
 async function bybit(sym){const r=await fetch(`https://api.bybit.com/v5/market/kline?category=linear&symbol=${bybitSym(sym)}&interval=5&limit=150`,{cache:"no-store"});
  const j=await r.json();return (j.result?.list||[]).map(k=>({time:Math.floor(+k[0]/1000),open:+k[1],high:+k[2],low:+k[3],close:+k[4]})).reverse();}
@@ -359,19 +483,25 @@ function symCard(r,best){return`<div class="ic2${best?" best":""}"><div class="t
  <div class="why">${esc(r.why)}</div></div>`}
 function render(d){
  const s=d.summary,u=d.universe;
- const st=$("status");st.innerHTML='<span class="dot"></span>'+({running:"Running",paused:"Paused for safety","not running":"Not running"}[s.status]||s.status);
- st.title=s.status_detail||"";st.className="pill "+(s.halted?"bad":s.status==="running"?"ok":"warn");
+ const stLab={running:"Running",paused:"Paused for safety","not running":"Not running"};
+ const stTone=s.halted?"bad":s.status==="running"?"ok":"warn";
+ const stHtml='<span class="dot"></span>'+(stLab[s.status]||s.status);
+ const st=$("status");st.innerHTML=stHtml;st.title=s.status_detail||"";st.className="pill "+stTone;
+ const side=$("side-status");if(side){side.innerHTML=stHtml;side.title=s.status_detail||"";side.className="pill "+stTone;}
  const mkt=s.us_market_open?"US market open":"US market closed";
- $("topsub").textContent=(s.last_scan?`Last scan ${ago(s.last_scan)} · `:"")+mkt;
+ const sub=(s.last_scan?`Last scan ${ago(s.last_scan)} · `:"")+mkt;
+ $("topsub").textContent=sub;const ds=$("desk-sub");if(ds)ds.textContent=sub;
  $("eqv").textContent=usd(s.equity);
  const pct=s.start_equity?s.total_pnl/s.start_equity*100:0;const p=$("pnl");p.textContent=`${sg(s.total_pnl)}${usd(s.total_pnl)} (${sg(pct)}${pct.toFixed(1)}%)`;p.className="pnl "+cls(s.total_pnl);
  $("eqsub").innerHTML=`Started with ${usd(s.start_equity,0)} · today <span class="${cls(s.daily_pnl)}">${sg(s.daily_pnl)}${usd(s.daily_pnl)}</span>`;
- (function(){const el=$("fee-note");if(!el)return;const f=d.fee_test;
-  if(!f||!f.until||Date.now()>=new Date(f.until).getTime()){el.hidden=true;el.classList.remove("on");el.innerHTML="";return;}
-  el.hidden=false;el.classList.add("on");
-  const ideal=f.pnl_ideal??f.pnl_without_fees, slip=f.pnl_with_slippage, both=f.pnl_with_slippage_and_fees??f.pnl_with_fees;
-  el.innerHTML=`<b>${esc(f.label)}</b><span class="k">Bez poplatků a skluzu ${sg(ideal)}${usd(ideal)} · se skluzem ${sg(slip)}${usd(slip)} · se skluzem i poplatky ${sg(both)}${usd(both)}</span>`;
+ (function(){const el=$("fee-note"),card=$("card-fee"),body=$("fee-card-body");const f=d.fee_test;
+  const off=!f||!f.until||Date.now()>=new Date(f.until).getTime();
+  const ideal=f&&(f.pnl_ideal??f.pnl_without_fees), slip=f&&f.pnl_with_slippage, both=f&&(f.pnl_with_slippage_and_fees??f.pnl_with_fees);
+  const html=off?"":`<b>${esc(f.label)}</b><span class="k">Bez poplatků a skluzu ${sg(ideal)}${usd(ideal)} · se skluzem ${sg(slip)}${usd(slip)} · se skluzem i poplatky ${sg(both)}${usd(both)}</span>`;
+  if(el){if(off){el.hidden=true;el.classList.remove("on");el.innerHTML="";}else{el.hidden=false;el.classList.add("on");el.innerHTML=html;}}
+  if(card){card.hidden=off;if(body)body.innerHTML=html;}
  })();
+ if($("status-grid")) $("status-grid").innerHTML=`<div><span>Bot</span><b class="${s.halted?"dn":s.status==="running"?"up":""}">${stLab[s.status]||s.status}</b></div><div><span>Open positions</span><b>${s.open_positions} / ${s.max_open_positions||2}</b></div><div><span>Errors</span><b class="${d.errors.length?"dn":"up"}">${d.errors.length?d.errors.length:"None"}</b></div><div><span>Last scan</span><b>${hm(s.last_scan)}</b></div><div><span>US market</span><b>${s.us_market_open?"Open":"Closed"}</b></div><div><span>Watching</span><b>${u.stocks||0} + ${u.crypto||0} symbols</b></div>`;
  $("pipe").innerHTML=d.pipeline.map(x=>`<details class="step" data-k="p-${x.key}"><summary><div class="ic"><svg viewBox="0 0 24 24">${ICONS[x.icon]||""}</svg></div>
   <div class="t"><div class="l">${esc(x.label)}</div><div class="x">${esc(x.latest)}</div></div><div class="cnt">${x.count}</div></summary>
   <div class="sbody"><div class="desc">${esc(x.desc)}</div><div class="items">${x.items.length?x.items.map(i=>`<div class="${i.tone}"><span class="ts">${hm(i.ts)}</span>${esc(i.text)}</div>`).join(""):empty("Nothing yet","This step will fill in after the next run.")}</div></div></details>`).join("");
@@ -390,11 +520,19 @@ function render(d){
  $("log").innerHTML=d.events.length?d.events.map(e=>`<div class="c-${e.kind}"><span class="ts">${hm(e.ts)}</span>${esc(e.text)}</div>`).join(""):empty("Nothing yet","Events will appear here as the bot runs.");
  buildTradeCharts(d.trade_charts||[]);
  $("n-pos").textContent=d.positions.length;
- $("t-pos").innerHTML=d.positions.length?`<div class="cards2">${d.positions.map(r=>`<div class="ic2"><div class="top"><div><div class="sym">${esc(r.symbol)}</div><div class="meta">${esc(r.market)} · ${esc(r.side)} · ${esc(r.strategy)} · ${r.leverage}x · opened ${tm(r.opened_ts)}</div></div><span class="badge ${r.pnl>=0?"good":"bad"}">${sg(r.pnl)}${usd(r.pnl)}</span></div>
+ const posHtml=d.positions.length?`<div class="cards2">${d.positions.map(r=>`<div class="ic2"><div class="top"><div><div class="sym">${esc(r.symbol)}</div><div class="meta">${esc(r.market)} · ${esc(r.side)} · ${esc(r.strategy)} · ${r.leverage}x · opened ${tm(r.opened_ts)}</div></div><span class="badge ${r.pnl>=0?"good":"bad"}">${sg(r.pnl)}${usd(r.pnl)}</span></div>
   ${kv([["Bought at",px(r.entry)],["Now",px(r.now)],["Stop-loss",px(r.sl),"dn"],["Take-profit",px(r.tp),"up"],["Direction","Long (up)"],["Profit/loss",sg(r.pnl)+usd(r.pnl),cls(r.pnl)]])}${r.why?`<div class="mut" style="margin-top:6px">${r.overnight?"<b>Held overnight.</b> ":""}${esc(r.why)}</div>`:""}${r.size_note?`<div class="mut" style="margin-top:4px">${esc(r.size_note)}</div>`:""}</div>`).join("")}</div>`:empty("No open trade right now","New ones will show up here when the bot enters a trade.");
+ $("t-pos").innerHTML=posHtml;
+ if($("ov-pos-n"))$("ov-pos-n").textContent=`${d.positions.length} / ${s.max_open_positions||2}`;
+ if($("ov-pos"))$("ov-pos").innerHTML=d.positions.length?posHtml:empty("No open trade right now","");
+ if($("ov-recent")){const rec=(d.trades||[]).slice(0,3);$("ov-recent").innerHTML=rec.length?("Recent: "+rec.map(r=>`<span class="${cls(r.pnl)}">${esc(r.symbol)} ${sg(r.pnl)}${usd(r.pnl)}</span>`).join(" · ")):"";}
  $("n-tr").textContent=d.trades.length;
- $("t-tr").innerHTML=d.trades.length?`<div class="cards2">${d.trades.map(r=>`<div class="ic2"><div class="top"><div><div class="sym">${esc(r.symbol)}</div><div class="meta">${esc(r.market)} · ${esc(r.strategy)} · closed ${tm(r.closed_ts)}</div></div><span class="badge ${r.tone}">${esc(r.result)}</span></div>
+ const trHtml=d.trades.length?`<div class="cards2">${d.trades.map(r=>`<div class="ic2"><div class="top"><div><div class="sym">${esc(r.symbol)}</div><div class="meta">${esc(r.market)} · ${esc(r.strategy)} · closed ${tm(r.closed_ts)}</div></div><span class="badge ${r.tone}">${esc(r.result)}</span></div>
   ${kv([["Bought at",px(r.entry)],["Sold at",px(r.exit)],["Result",sg(r.pnl)+usd(r.pnl),cls(r.pnl)],["Stop-loss",px(r.sl),"dn"],["Take-profit",px(r.tp),"up"],["Direction","Long (up)"]])}${r.size_note?`<div class="mut" style="margin-top:4px">${esc(r.size_note)}</div>`:""}</div>`).join("")}</div>`:empty("No closed trades yet","Finished trades will be listed here.");
+ $("t-tr").innerHTML=trHtml;
+ if($("ov-tr-n"))$("ov-tr-n").textContent=d.trades.length;
+ if($("ov-tr"))$("ov-tr").innerHTML=trHtml;
+ if($("side-foot"))$("side-foot").innerHTML=`${d.positions.length} open · ${d.trades.length} closed<br>updated ${tm(d.generated_ts)}<br>(Prague time)`;
  $("n-near").textContent=d.near_misses.length;
  $("t-near").innerHTML=d.near_misses.length?`<div class="cards2">${d.near_misses.map(r=>symCard(r,d.best_near&&r.symbol===d.best_near.symbol)).join("")}</div>`:empty("No setups came close in the last 24 hours","Near-misses will show up here when a setup is close but not taken.");
  $("n-res").textContent=d.scan_results.length;
