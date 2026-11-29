@@ -55,8 +55,9 @@ class Scanner:
         news_info = None
         if self.news is not None and self.settings.news.enabled:
             try:
-                if now is None and self.news.needs_refresh():
-                    st = self.news.ingest()
+                # D112: D109 always sets `now` above, so `if now is None` never ingested again.
+                if self.news.needs_refresh(now):
+                    st = self.news.ingest(now)
                     news_info = {"ingested": True, "ok": st["ok"], "failed": st["failed"], "new": st["new"]}
             except Exception as e:      # news failure degrades the score, never crashes the scan
                 self.db.log_error("news", e)

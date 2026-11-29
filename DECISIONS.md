@@ -671,3 +671,20 @@ Rule: a strategy is enabled in a regime only if that cell is positive both IS an
 - **Tests:** `tests/test_d111.py` (including a replay of the 06:15 BTC-USD glitch that must
   not halt), plus updated expectations in `tests/test_engine.py`, `tests/test_d109.py`,
   `tests/test_d110.py`.
+
+## D112 — news ingest still runs after D109 defaulted the scanner clock (2026-11-29)
+- **Trigger:** diagnosing zero main-ledger trades after the D109/D110 fee+slippage test, the
+  last `news_ingest_runs` row was Sat 28.11 18:47 Europe/Prague — the same minute the D109
+  follow-up landed. After 60 minutes the news engine went stale, so news and sentiment
+  scored `None` and every setup that otherwise passed R:R, spread and depth was marked
+  `incomplete` and never reached the Risk Engine.
+- **Cause:** the D109 follow-up (`81c0db6`) started `Scanner.run` with
+  `now = now or datetime.now(timezone.utc)` so fee-waiver costs used a real clock, but left
+  the ingest gate as `if now is None and self.news.needs_refresh()`. After that line, `now`
+  is never `None`, so live scans never ingested again.
+- **Fix:** ingest when `needs_refresh(now)` is true, and pass `now` into `ingest(now)` as
+  the timestamp. Callers that omit `now` still get a defaulted wall clock (D109). No change
+  to `min_score_to_trade`, spread/depth gates, the fee window, or any other filter.
+- **Reverse:** restore the `if now is None and ...` guard (not recommended; news would go
+  stale again whenever a clock is passed in).
+- **Tests:** `tests/test_d112.py`.
