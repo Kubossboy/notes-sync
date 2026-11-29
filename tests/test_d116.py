@@ -58,3 +58,31 @@ def test_cannot_add_to_a_position_after_partial(env):
     env.db.conn.execute("UPDATE positions SET quantity=quantity*0.5 WHERE id=?", (pid,))
     with pytest.raises(sqlite3.DatabaseError):
         env.db.conn.execute("UPDATE positions SET quantity=quantity+1 WHERE id=?", (pid,))
+
+
+def test_0017_migrates_ledger_that_already_has_closed_shadow_rows(tmp_path):
+    """0017 must not UPDATE closed shadow rows (they are immutable)."""
+    from datetime import datetime, timezone
+    from app.database.db import Database, MIGRATIONS_DIR, _split_sql, utcnow
+    d = Database(tmp_path / "pre.sqlite3")
+    d.conn.execute("CREATE TABLE IF NOT EXISTS schema_migrations (name TEXT PRIMARY KEY, applied_ts TEXT NOT NULL)")
+    for f in sorted(MIGRATIONS_DIR.glob("*.sql")):
+        if f.name.startswith("0017"):
+            continue
+        d.conn.execute("BEGIN IMMEDIATE")
+        for stmt in _split_sql(f.read_text(encoding="utf-8")):
+            d.conn.execute(stmt)
+        d.conn.execute("INSERT INTO schema_migrations(name, applied_ts) VALUES (?,?)", (f.name, utcnow()))
+        d.conn.execute("COMMIT")
+    now = datetime(2026, 11, 29, tzinfo=timezone.utc).isoformat()
+    d.insert("signals", {"ts": now, "symbol": "BTC-USD", "asset_class": "crypto", "strategy": "volume_expansion",
+                         "direction": "long", "status": "executed", "signal_key": "m17"})
+    d.insert("shadow_positions", {
+        "opened_ts": now, "signal_id": 1, "symbol": "BTC-USD", "asset_class": "crypto",
+        "strategy": "volume_expansion", "entry_price": 100, "stop_loss": 99, "take_profit": 103,
+        "quantity": 2.5, "planned_risk_usd": 2.5, "entry_fee_usd": 0, "status": "closed",
+        "closed_ts": now, "exit_price": 103, "pnl_usd": 5, "r_multiple": 2})
+    # applying 0017 (and the rest) must succeed
+    done = d.migrate()
+    assert any(name.startswith("0017") for name in done)
+    d.close()

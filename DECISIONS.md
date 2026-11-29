@@ -827,6 +827,10 @@ Rule: a strategy is enabled in a regime only if that cell is positive both IS an
   Same code path on the shadow ledger. Alpaca PAPER is not reduced on the partial (crypto
   / fractional entries have no live legs; the internal ledger stays the source of truth
   and the final close still mirrors a flatten).
+- **Hotfix:** migration 0017 must only backfill `original_*` on *open* rows. Closed
+  shadow positions are immutable (0009 trigger); the first production apply of the
+  all-row UPDATE aborted every atlas cycle (`IntegrityError`) and blocked dashboard
+  publish. 0017 was never recorded (transaction rolled back).
 - **Dashboard:** open positions show "Took 50% at +1R" and "Stop moved to entry" when those
   adjustments apply.
 - **Tests:** `tests/test_d116.py`, plus the quantity-decrease case in
