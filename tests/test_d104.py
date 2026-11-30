@@ -167,3 +167,35 @@ def test_retention_prunes_only_old_candle_cache(db):
     assert prune(db, 3, NOW)["candles_deleted"] == 1
     assert db.conn.execute("SELECT COUNT(*) FROM market_observations").fetchone()[0] == 1
     assert db.conn.execute("SELECT COUNT(*) FROM positions").fetchone()[0] == 1              # trades never pruned
+
+
+def test_retention_clears_old_scan_summaries_but_keeps_rows(db):
+    from app.database.retention import prune
+    old = (NOW - timedelta(days=2)).isoformat()
+    recent = (NOW - timedelta(hours=12)).isoformat()
+    for i, ts in enumerate((old, recent)):
+        db.insert("scan_runs", {"started_ts": ts, "finished_ts": ts, "scanner": "crypto", "mode": "live",
+                                "timeframe": "15m", "symbols": "BTC-USD", "config_hash": "t", "summary_json": '{"n": %d}' % i})
+    out = prune(db, 3, NOW)
+    assert out["scan_summaries_cleared"] == 1
+    rows = list(db.conn.execute("SELECT started_ts, summary_json FROM scan_runs ORDER BY started_ts"))
+    assert len(rows) == 2
+    assert rows[0]["summary_json"] is None and rows[1]["summary_json"] is not None
+
+
+def test_pack_state_rejects_oversize_gzip(tmp_path, db):
+    import importlib.util
+    from pathlib import Path
+    spec = importlib.util.spec_from_file_location("pack_state", Path("scripts/pack_state.py"))
+    pack_state = importlib.util.module_from_spec(spec); spec.loader.exec_module(pack_state)
+    src, dst = tmp_path / "atlas.sqlite3", tmp_path / "atlas.sqlite3.gz"
+    db.conn.commit()
+    db.conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    src.write_bytes(Path(db.path).read_bytes())
+    gz = pack_state.pack(str(src), str(dst), limit=10_000_000)
+    assert dst.exists() and gz == dst.stat().st_size
+    try:
+        pack_state.pack(str(src), str(dst), limit=1)
+        raise AssertionError("should have failed")
+    except SystemExit as e:
+        assert "exceeds" in str(e)

@@ -844,3 +844,11 @@ Rule: a strategy is enabled in a regime only if that cell is positive both IS an
 - **What shipped:** Cycle cards and scan results now put such a candidate under "Practice only" with: "Passed checks, but this strategy is not proven yet – recorded as practice (shadow) trade only". Live-gate thresholds, risk settings, min score and the fee window are unchanged.
 - **Tests:** `test_dashboard_unproven_strategy_is_practice_not_passed_checks` in `tests/test_d115.py`.
 - **Reverse:** drop the Shadow branch in `_symbol_result` and the "Practice only" block in `atlas.html`.
+
+## D118 — gzip the state ledger and fail loudly before 100 MB (2026-11-30)
+
+- **Why:** From 15:27 CET the atlas workflow could not push `state`: `var/atlas.sqlite3` had grown to 100.75 MB (GitHub hard limit 100 MB). Every later run restored the last good ledger (`98c7fce`, 15:26 CET), so scans and shadow opens after that were lost. The existing prune step cleared 3-day candle cache and scan summaries but then swallowed errors (`|| echo "prune failed"`), and the raw DB was still stored in git.
+- **What shipped:** Scan summaries now clear after 1 day (dashboard only shows 24 h); order-book snapshots older than 3 days are dropped; then VACUUM. Ledger tables (positions, orders, fills, signals, shadow, strategy stats, news, risk journal) are untouched. The state branch now stores `var/atlas.sqlite3.gz` and drops the raw file. Restore accepts gzip (with a raw fallback). `scripts/pack_state.py` and `commit_state.sh` fail the job if the blob is over 90 / 95 MB. Prune failures are no longer ignored.
+- **Size on the last good ledger (`98c7fce`):** after prune+VACUUM 69.9 MB raw, 12.8 MB gzip (was 102.8 MB raw).
+- **Tests:** `test_retention_clears_old_scan_summaries_but_keeps_rows`, `test_pack_state_rejects_oversize_gzip` in `tests/test_d104.py`.
+- **Reverse:** restore raw `var/atlas.sqlite3` in `commit_state.sh` / `atlas.yml` and the 3-day summary window.

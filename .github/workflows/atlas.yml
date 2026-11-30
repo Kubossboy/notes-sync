@@ -89,16 +89,7 @@ jobs:
           .venv/bin/pip install -r requirements.txt
 
       - name: Restore ledger from state branch
-        run: |
-          set -euo pipefail
-          mkdir -p var
-          if git fetch origin state:state; then
-            git show state:var/atlas.sqlite3 > var/atlas.sqlite3
-            echo "restored var/atlas.sqlite3 from state"
-            git show state:var/params.json > var/params.json 2>/dev/null || rm -f var/params.json
-          else
-            echo "no state branch yet; a fresh ledger will be created on first trade"
-          fi
+        run: bash scripts/restore_state.sh
 
       - name: Apply one-shot resume request (ops/resume.txt)
         run: .venv/bin/python scripts/apply_resume.py || echo "resume request failed"
@@ -130,9 +121,10 @@ jobs:
           set -euo pipefail
           test -f var/atlas.sqlite3
           .venv/bin/python -m app.main learn export --out var/learning_log.json || echo "learning log export failed"
-          .venv/bin/python -m app.main prune || echo "prune failed"      # GitHub rejects files > 100 MB
-          ls -l var/atlas.sqlite3
-          bash scripts/commit_state.sh "Update paper ledger" var/atlas.sqlite3 var/learning_log.json
+          .venv/bin/python -m app.main prune           # must succeed: GitHub rejects files > 100 MB
+          .venv/bin/python scripts/pack_state.py      # gzip; fails loudly above 90 MB
+          ls -l var/atlas.sqlite3 var/atlas.sqlite3.gz
+          bash scripts/commit_state.sh "Update paper ledger" var/atlas.sqlite3.gz var/learning_log.json --rm var/atlas.sqlite3
 
       - name: Chain next run
         if: always() && !cancelled()

@@ -35,11 +35,7 @@ jobs:
           .venv/bin/pip install --index-url https://download.pytorch.org/whl/cpu torch==2.15.0
           .venv/bin/pip install -r requirements.txt
       - name: Restore ledger (read-only copy) and learned params from state
-        run: |
-          mkdir -p var
-          git fetch origin state:state
-          git show state:var/atlas.sqlite3 > var/atlas.sqlite3
-          git show state:var/params.json > var/params.json 2>/dev/null || rm -f var/params.json
+        run: bash scripts/restore_state.sh
       - name: Weekly self-tuning
         run: .venv/bin/python -m app.main learn weekly | tee "$RUNNER_TEMP/learn.json"
       - name: Commit versioned params to state branch
