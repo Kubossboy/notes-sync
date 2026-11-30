@@ -19,7 +19,7 @@ for attempt in 1 2 3 4; do
     git read-tree state; PARENT=$(git rev-parse --verify state)
   fi
   for f in "$@"; do if [ -f "$WT/$f" ]; then git add -f "$f"; fi; done
-  if ((${#RMS[@]})); then for f in "${RMS[@]}"; do git rm -q --cached --ignore-unmatch "$f"; done; fi
+  if ((${#RMS[@]})); then for f in "${RMS[@]}"; do git rm -qf --cached --ignore-unmatch "$f"; done; fi
   # guard: never try to push a blob over GitHub's 100 MB limit (fail loudly instead)
   BIG=$(git ls-files -s | while read -r _ sha _ path; do s=$(git cat-file -s "$sha"); [ "$s" -gt 95000000 ] && echo "$path $s"; done || true)
   if [ -n "$BIG" ]; then echo "ERROR: state file too large: $BIG" >&2; exit 1; fi
