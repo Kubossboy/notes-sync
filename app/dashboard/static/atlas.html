@@ -512,6 +512,7 @@ function render(d){
   <div class="mut">Checked ${esc(c.what)}.</div>
   ${c.entered.length?`<h4>Trades opened</h4><ul>${c.entered.map(e=>`<li class="up">Bought ${esc(e.symbol)} (${esc(e.strategy)}) at ${px(e.entry)}, stop-loss ${px(e.sl)}, take-profit ${px(e.tp)}</li>`).join("")}</ul>`:""}
   ${c.passed.length?`<h4>Passed all checks</h4><ul>${c.passed.map(x=>`<li class="up">${esc(x.symbol)} (${esc(x.strategy)})</li>`).join("")}</ul>`:""}
+  ${(c.shadowed||[]).length?`<h4>Practice only</h4><ul>${c.shadowed.map(x=>`<li>${esc(x.symbol)} (${esc(x.strategy)}): <span class="mut">${esc(x.why)}</span></li>`).join("")}</ul>`:""}
   ${c.rejected.length?`<h4>Turned down</h4><ul>${c.rejected.map(x=>`<li><b>${esc(x.symbol)}</b> (${esc(x.strategy)}): <span class="mut">${esc(x.why)}</span></li>`).join("")}</ul>`:""}
   ${c.best?`<div class="hl"><b>★ Closest call: ${esc(c.best.symbol)}</b><br>${esc(c.best.why)}</div>`:""}
   ${c.common.length?`<h4>Why most symbols had no setup</h4><ul>${c.common.map(x=>`<li>${esc(x.why)} <span class="mut">(${x.n} symbols)</span></li>`).join("")}</ul>`:""}

@@ -87,3 +87,49 @@ def test_dashboard_labels_live_and_shadow(env):
     view = strategy_view(d)
     ve = next(r for r in view["rows"] if r["strategy"] == "volume_expansion" and r["asset"] == "crypto")
     assert ve["status"] == "live" and view["live"] >= 1
+
+
+def test_dashboard_unproven_strategy_is_practice_not_passed_checks(env):
+    """D117: a scanner-pass on a shadow-only strategy is not listed under 'Passed all checks'."""
+    import json
+    from datetime import datetime, timezone
+
+    from app.dashboard.live import SHADOW_PRACTICE, _Ctx, _cycles, _live_keys, _symbol_result, strategy_view
+    from app.dashboard.data import collect
+
+    _promote(env.db, "volume_expansion")
+    ShadowEngine(env.s, env.db).evaluate(NOW)
+    live = _live_keys(collect(env.s, env.db.path, NOW).get("shadow"))
+    assert ("crypto", "volume_expansion") in live
+    assert ("crypto", "momentum_breakout") not in live
+
+    ctx = _Ctx(env.s)
+    sky = _symbol_result(
+        {"symbol": "SKY-USD", "signals": [
+            {"strategy": "momentum_breakout", "status": "new", "rr_net": 1.333, "score": 70}]},
+        "crypto", ctx, live)
+    assert sky["result"] == "Shadow" and sky["why"] == SHADOW_PRACTICE
+    ve = _symbol_result(
+        {"symbol": "HBAR-USD", "signals": [
+            {"strategy": "volume_expansion", "status": "executed", "rr_net": 1.5, "score": 80}]},
+        "crypto", ctx, live)
+    assert ve["result"] == "Signal" and ve["why"] == "Passed all checks and was traded."
+
+    ts = datetime(2026, 11, 30, 14, 33, 39, tzinfo=timezone.utc).isoformat()
+    runs = [{
+        "id": 1, "scanner": "crypto", "started_ts": ts, "finished_ts": ts,
+        "summary_json": json.dumps({"symbols": [
+            {"symbol": "SKY-USD", "signals": [
+                {"strategy": "momentum_breakout", "status": "new", "rr_net": 1.333, "score": 70}]},
+            {"symbol": "FIL-USD", "signals": [
+                {"strategy": "sr_breakout", "status": "rejected", "rr_net": 0.63, "score": 32,
+                 "reject_reason": "net reward/risk 0.63 < 1.2"}]},
+        ]}),
+    }]
+    cyc = _cycles(runs, {}, ctx, live)
+    assert len(cyc) == 1
+    assert cyc[0]["passed"] == []
+    assert cyc[0]["shadowed"] and cyc[0]["shadowed"][0]["symbol"] == "SKY-USD"
+    assert cyc[0]["shadowed"][0]["why"] == SHADOW_PRACTICE
+    assert cyc[0]["signals"] == 2
+    assert any(x["symbol"] == "FIL-USD" for x in cyc[0]["rejected"])

@@ -837,3 +837,10 @@ Rule: a strategy is enabled in a regime only if that cell is positive both IS an
   `tests/test_trade_management.py`.
 - **Reverse:** set `Rules.partial_enabled = False` (or remove the partial action) and
   restore `trg_pos_no_adding` to reject any quantity change.
+
+## D117 — dashboard labels unproven scanner-passes as practice only (2026-11-30)
+
+- **Why:** A SKY-USD momentum-breakout setup on Mon 30.11 at 15:34 Prague passed scanner checks (R:R 1.33) and appeared under "Passed all checks" with 0 live trades. That was the D115 live gate working as designed: `momentum_breakout` is shadow-only (last 20 shadow trades PF 0.40, avg R −0.33). The bot recorded a practice shadow trade and did not send a main-ledger order. The card gave no explanation, so it looked like a bug.
+- **What shipped:** Cycle cards and scan results now put such a candidate under "Practice only" with: "Passed checks, but this strategy is not proven yet – recorded as practice (shadow) trade only". Live-gate thresholds, risk settings, min score and the fee window are unchanged.
+- **Tests:** `test_dashboard_unproven_strategy_is_practice_not_passed_checks` in `tests/test_d115.py`.
+- **Reverse:** drop the Shadow branch in `_symbol_result` and the "Practice only" block in `atlas.html`.

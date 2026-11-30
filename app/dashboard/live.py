@@ -40,7 +40,18 @@ def _trend(t):
     return {"up": "Rising", "down": "Falling", "range": "Sideways"}.get(t or "", t or "–")
 
 
-def _symbol_result(sym: dict, scanner: str, ctx: _Ctx) -> dict:
+# D117: unproven strategies that pass scanner checks are practice (shadow) only — never
+# shown as a bare "Passed all checks" with no explanation.
+SHADOW_PRACTICE = ("Passed checks, but this strategy is not proven yet – "
+                   "recorded as practice (shadow) trade only")
+
+
+def _live_keys(shadow_rows) -> set[tuple[str, str]]:
+    """(asset_class, strategy) pairs currently passing the D115 live gate."""
+    return {(r.get("asset"), r.get("strategy")) for r in (shadow_rows or []) if r.get("status") == "eligible"}
+
+
+def _symbol_result(sym: dict, scanner: str, ctx: _Ctx, live: set[tuple[str, str]] | None = None) -> dict:
     sigs = sym.get("signals") or []
     ind = sym.get("indicators") or {}
     out = {"symbol": sym.get("symbol"), "market": "Crypto" if scanner == "crypto" else "Stock",
@@ -53,9 +64,17 @@ def _symbol_result(sym: dict, scanner: str, ctx: _Ctx) -> dict:
             return out | {"result": "Rejected", "tone": "bad", "strategy": strategy(best.get("strategy")),
                           "rr": best.get("rr_net"), "score": best.get("score"),
                           "why": ctx.why(best.get("reject_reason"), scanner)}
-        return out | {"result": "Signal", "tone": "good", "strategy": strategy(best.get("strategy")),
-                      "rr": best.get("rr_net"), "score": best.get("score"),
-                      "why": "Passed all checks" + (" and was traded." if best.get("status") == "executed" else ".")}
+        if best.get("status") == "executed":
+            why = "Passed all checks and was traded."
+            result, tone = "Signal", "good"
+        elif (scanner, best.get("strategy")) not in (live or set()):
+            why = SHADOW_PRACTICE
+            result, tone = "Shadow", "neutral"
+        else:
+            why = "Passed all checks."
+            result, tone = "Signal", "good"
+        return out | {"result": result, "tone": tone, "strategy": strategy(best.get("strategy")),
+                      "rr": best.get("rr_net"), "score": best.get("score"), "why": why}
     ns = [(k, v) for k, v in (sym.get("no_setup") or {}).items() if v != "disabled in config"]
     # the most telling reason first: time-window / news-only strategies say little about the chart itself
     weak = ("after open > window", "opening-range", "VERIFIED positive catalyst", "stored book snapshots")
@@ -64,7 +83,8 @@ def _symbol_result(sym: dict, scanner: str, ctx: _Ctx) -> dict:
                   "why": ctx.why(ns[0][1], scanner) if ns else "No strategy found a trade."}
 
 
-def _cycles(runs: list[dict], executed_by_run: dict, ctx: _Ctx, limit: int = 10) -> list[dict]:
+def _cycles(runs: list[dict], executed_by_run: dict, ctx: _Ctx, live: set[tuple[str, str]] | None = None,
+            limit: int = 10) -> list[dict]:
     """One row per trade cycle (a stock scan + a crypto scan started within ~2 min), newest first."""
     groups: list[list[dict]] = []
     for r in runs:                                   # runs are newest first
@@ -82,10 +102,11 @@ def _cycles(runs: list[dict], executed_by_run: dict, ctx: _Ctx, limit: int = 10)
         for r in g:
             for s in json.loads(r["summary_json"] or "{}").get("symbols", []):
                 counts[r["scanner"]] = counts.get(r["scanner"], 0) + 1
-                rows.append(_symbol_result(s, r["scanner"], ctx) | {"ts": _ts(r)})
+                rows.append(_symbol_result(s, r["scanner"], ctx, live) | {"ts": _ts(r)})
         entries = [e for r in g for e in executed_by_run.get(r["id"], [])]
         rejected = [x for x in rows if x["result"] == "Rejected"]
         passed = [x for x in rows if x["result"] == "Signal"]
+        shadowed = [x for x in rows if x["result"] == "Shadow"]
         best = max(rejected, key=lambda x: x["rr"] if x["rr"] is not None else -9) if rejected else None
         common = Counter(x["why"] for x in rows if x["result"] in ("No setup", "Skipped")).most_common(3)
         parts = []
@@ -95,7 +116,8 @@ def _cycles(runs: list[dict], executed_by_run: dict, ctx: _Ctx, limit: int = 10)
             parts.append(f"{counts['crypto']} crypto")
         out.append({
             "ts": max(_ts(r) for r in g), "pairs": len(rows), "what": " + ".join(parts) or "nothing",
-            "signals": len(passed) + len(rejected), "entries": len(entries), "passed": passed, "rejected": rejected,
+            "signals": len(passed) + len(rejected) + len(shadowed), "entries": len(entries),
+            "passed": passed, "rejected": rejected, "shadowed": shadowed,
             "entered": entries, "best": best,
             "common": [{"why": w, "n": n} for w, n in common],
             "symbols": [x["symbol"] for x in rows]})
@@ -377,6 +399,8 @@ def build_view(settings: Settings, db_path=None, now: datetime | None = None, li
             {"symbol": e["symbol"], "strategy": strategy(e["strategy"]), "entry": e["entry_price"],
              "sl": e["stop_loss"], "tp": e["take_profit"], "ts": e["ts"]})
 
+    live = _live_keys(d.get("shadow"))
+
     # newest result per symbol over the last 24 h
     latest: dict[str, dict] = {}
     scanned_24h: dict[str, set] = {"stock": set(), "crypto": set()}
@@ -384,14 +408,14 @@ def build_view(settings: Settings, db_path=None, now: datetime | None = None, li
         for s in json.loads(r["summary_json"] or "{}").get("symbols", []):
             scanned_24h.setdefault(r["scanner"], set()).add(s.get("symbol"))
             if s.get("symbol") not in latest:
-                latest[s.get("symbol")] = _symbol_result(s, r["scanner"], ctx) | {"ts": _ts(r)}
-    order = {"Signal": 0, "Rejected": 1, "No setup": 2, "Skipped": 3}
+                latest[s.get("symbol")] = _symbol_result(s, r["scanner"], ctx, live) | {"ts": _ts(r)}
+    order = {"Signal": 0, "Shadow": 1, "Rejected": 2, "No setup": 3, "Skipped": 4}
     results = sorted(latest.values(), key=lambda x: (order.get(x["result"], 9), -(x["rr"] or -9), x["symbol"] or ""))
-    near = [x for x in results if x["result"] in ("Rejected", "Signal")]
+    near = [x for x in results if x["result"] in ("Rejected", "Signal", "Shadow")]
     near.sort(key=lambda x: (x["result"] != "Signal", -(x["rr"] if x["rr"] is not None else -9)))
     best_near = next((x for x in near if x["result"] == "Rejected"), None)
 
-    cycles = _cycles(runs, executed_by_run, ctx)
+    cycles = _cycles(runs, executed_by_run, ctx, live)
     o = d["overview"]
     last_scan = max((_ts(r) for r in runs), default=None)
     try:
