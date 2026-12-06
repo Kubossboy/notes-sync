@@ -28,7 +28,7 @@
   }
  ],
  "last_run": {
-  "ts": "2026-11-29T12:04:22.873125+00:00",
+  "ts": "2026-12-06T12:04:35.723030+00:00",
   "summary": {
    "rsi2_swing": "no neighbour beat the current values in-sample",
    "crypto": "no neighbour beat the current values in-sample"
